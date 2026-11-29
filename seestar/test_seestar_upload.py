@@ -32,6 +32,15 @@ class Stage(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(root, 'M 42_sub')), ['Light_1.fit'])
             self.assertEqual(u.stage([os.path.join(src, 'M 42_sub')], 'Other', root), ['Other'])   # --to
 
+    def test_subs_in_day_folders_go_to_their_object_album(self):
+        with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as root:
+            touch(os.path.join(src, 'M 42_sub', '29-11-2026', 'Light_1_0001.fit'))
+            touch(os.path.join(src, 'M 42_sub', '30-11-2026', 'Light_2_0001.fit'))
+            self.assertEqual(u.stage([os.path.join(src, 'M 42_sub')], None, root), ['M 42_sub'])
+            self.assertEqual(u.stage([os.path.join(src, 'M 42_sub', '29-11-2026')], None, root), ['M 42_sub'])
+            self.assertEqual(sorted(os.listdir(os.path.join(root, 'M 42_sub'))),
+                             ['Light_1_0001.fit', 'Light_2_0001.fit'])
+
 
 class Upload(unittest.TestCase):
     def fake_seestar(self, d, outputs):

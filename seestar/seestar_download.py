@@ -5,10 +5,10 @@ While the app is connected to the scope (over Telescope Network or Wi-Fi) it ser
 computer: 127.0.0.1:4700 (JSON-RPC, used for the album list) and 127.0.0.1:40080 (the scope's HTTP file server).
 Every file is written to NAME.part first and resumed from the last byte after any interruption. See README.md.
 """
-import argparse, collections, enum, errno, http.client, json, os, socket, subprocess, sys, time, urllib.error
+import argparse, collections, enum, errno, http.client, json, os, re, socket, subprocess, sys, time, urllib.error
 import urllib.parse, urllib.request
 
-__version__ = '0.2.0'   # also read by seestar_relay.py and app/build.sh
+__version__ = '0.3.0'   # also read by seestar_relay.py and app/build.sh
 RPC_ADDR = ('127.0.0.1', 4700)
 HTTP_BASE = 'http://127.0.0.1:40080/'
 ROOT = 'MyWorks'
@@ -116,14 +116,16 @@ def plan(only=None):
         except RuntimeError as e:
             print('  skipping %s: %s' % (folder, e))
             continue
-        for g in listing['list']:
-            for f in g['files']:
-                if f['name'].startswith('Stacked_') and f['name'].endswith('.fit'):
-                    # shortcut: the JPG next to a stacked FIT is not listed, so its name is derived from Seestar's
-                    # naming; the scope does not answer requests for missing files, so it is skipped after one stall.
-                    # It comes before its FIT because deleting the FIT (--delete) may take the JPG with it.
-                    yield folder, f['name'][:-4] + '.jpg', True
-                yield folder, f['name'], False
+        files = [f for g in listing['list'] for f in g['files']]
+        if folder.endswith('_sub'):   # subs are numbered in download order, so take them by the time in their name
+            files.sort(key=lambda f: f['name'])
+        for f in files:
+            if f['name'].startswith('Stacked_') and f['name'].endswith('.fit'):
+                # shortcut: the JPG next to a stacked FIT is not listed, so its name is derived from Seestar's
+                # naming; the scope does not answer requests for missing files, so it is skipped after one stall.
+                # It comes before its FIT because deleting the FIT (--delete) may take the JPG with it.
+                yield folder, f['name'][:-4] + '.jpg', True
+            yield folder, f['name'], False
 
 
 def url(folder, name):
@@ -195,6 +197,35 @@ def download(folder, name, dest):
     os.replace(part, out)          # so a file without .part always has the scope's full size
 
 
+def local_copy(dest, folder, name):
+    """Path of the downloaded copy, or None. A sub is at dest/folder/DD-MM-YYYY/STEM_NNNN.EXT (before 0.3.0: at
+    dest/folder/name)."""
+    plain = os.path.join(dest, folder, name)
+    if os.path.exists(plain):
+        return plain
+    sub = os.path.join(dest, folder)
+    if folder.endswith('_sub') and os.path.isdir(sub):
+        stem, ext = os.path.splitext(name)
+        numbered = re.compile(re.escape(stem) + r'_\d{4,}' + re.escape(ext))
+        for day in sorted(os.listdir(sub)):
+            if os.path.isdir(os.path.join(sub, day)):
+                for f in os.listdir(os.path.join(sub, day)):
+                    if numbered.fullmatch(f):
+                        return os.path.join(sub, day, f)
+    return None
+
+
+def file_sub(dest, folder, name):
+    """Move a finished sub into today's folder with the next number of the day: DD-MM-YYYY/STEM_0001.EXT."""
+    day = os.path.join(dest, folder, time.strftime('%d-%m-%Y'))
+    os.makedirs(day, exist_ok=True)
+    taken = [int(m.group(1)) for f in os.listdir(day) for m in [re.search(r'_(\d{4,})\.[^.]+$', f)] if m]
+    stem, ext = os.path.splitext(name)
+    out = os.path.join(day, '%s_%04d%s' % (stem, max(taken, default=0) + 1, ext))
+    os.replace(os.path.join(dest, folder, name), out)
+    return os.path.relpath(out, os.path.join(dest, folder))
+
+
 def fetch(folder, name, optional, dest):
     out = os.path.join(dest, folder, name)
     os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -246,7 +277,7 @@ def main(argv=None):
         print('Albums: %s' % (', '.join(a.folder) if a.folder else 'all'))
         print('Reading the album list from the scope...', flush=True)
         files = list(plan(a.folder))
-        here = lambda folder, name: os.path.exists(os.path.join(dest, folder, name))
+        here = lambda folder, name: local_copy(dest, folder, name) is not None
         print('%d files in the album, %d already downloaded.' % (len(files), sum(here(f, n) for f, n, _ in files)),
               flush=True)
         for i, (folder, name, optional) in enumerate(files, 1):
@@ -258,6 +289,8 @@ def main(argv=None):
             timing = '' if earlier else '  [this file %s, total %s]' % (hms(time.time() - file_started),
                                                                          hms(time.time() - started))
             print('\r    %-56s' % (result + timing), flush=True)
+            if result == COMPLETED and folder.endswith('_sub'):
+                print('    saved as %s' % file_sub(dest, folder, name), flush=True)
             if not delete_after or not result.startswith(COMPLETED):
                 continue
             if a.keep_stacks and not folder.endswith('_sub'):
@@ -269,7 +302,7 @@ def main(argv=None):
             same = True   # a fresh download is renamed only at the scope's full size; an older file is re-checked
             if earlier:
                 try:
-                    same = remote_size(folder, name) == os.path.getsize(os.path.join(dest, folder, name))
+                    same = remote_size(folder, name) == os.path.getsize(local_copy(dest, folder, name))
                 except TRANSIENT:
                     same = None
             note = delete(folder, name) if same else 'NOT deleted from the scope (%s)' % (

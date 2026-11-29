@@ -14,6 +14,7 @@ ATTEMPTS = 5     # the direct link through Starlink comes and goes, so a failed 
 RETRY_ON = ('hole-punch', 'device busy', 'no creds')
 NOISE = re.compile(r'relay ep|ch Z=|0103 device')   # seestar-link's per-channel debug lines
 THUMB_PX = 532   # long side of the scope's own thumbnails
+DAY = re.compile(r'\d{2}-\d{2}-\d{4}')   # seestar_download's folder for the subs of one download day
 
 
 def seestar_bin():
@@ -30,11 +31,16 @@ def stage(paths, to, root):
     albums = set()
     for p in paths:
         files = [os.path.join(p, f) for f in sorted(os.listdir(p))] if os.path.isdir(p) else [p]
+        files += [os.path.join(d, f) for d in files if DAY.fullmatch(os.path.basename(d)) and os.path.isdir(d)
+                  for f in sorted(os.listdir(d))]   # subs are kept in download-day folders
         for f in files:
             name = os.path.basename(f)
             if not os.path.isfile(f) or name.startswith('.') or name.endswith(('.part', '_thn.jpg')):
                 continue
-            album = to or os.path.basename(os.path.dirname(os.path.abspath(f)))
+            parent = os.path.dirname(os.path.abspath(f))
+            if DAY.fullmatch(os.path.basename(parent)):
+                parent = os.path.dirname(parent)
+            album = to or os.path.basename(parent)
             d = os.path.join(root, album)
             os.makedirs(d, exist_ok=True)
             albums.add(album)
