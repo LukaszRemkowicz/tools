@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds ../seestar_download.app (universal). Env: SIGN_ID (default "Developer ID Application", "-" = ad-hoc), NOTARY_PROFILE.
+# Builds ../seestar_download.app (universal) and, with NOTARY_PROFILE, ../seestar_download-VERSION.pkg for GitHub Releases. Env: SIGN_ID (default "Developer ID Application", "-" = ad-hoc), NOTARY_PROFILE.
 set -e
 cd "$(dirname "$0")"
 APP="$(cd .. && pwd)/seestar_download.app"
@@ -48,6 +48,20 @@ if [ -n "$NOTARY_PROFILE" ]; then
     done
     xcrun stapler validate "$APP"
     spctl -a -vv -t exec "$APP"
+    # installer for GitHub Releases, as in starlab: installs the app into /Applications
+    PKG="$(dirname "$APP")/seestar_download-$VERSION.pkg"
+    PKG_ID="${SIGN_PKG:-$(security find-identity -v | sed -n 's/.*"\(Developer ID Installer[^"]*\)".*/\1/p' | head -1)}"
+    [ -n "$PKG_ID" ] || { echo "no Developer ID Installer certificate" >&2; exit 1; }
+    productbuild --component "$APP" /Applications --sign "$PKG_ID" --timestamp "$PKG"
+    xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait | tee "$TMP/notary.txt"
+    grep -q 'status: Accepted' "$TMP/notary.txt" || { echo "pkg notarization not accepted" >&2; exit 1; }
+    for i in 1 2 3 4 5; do
+        xcrun stapler staple "$PKG" && break
+        [ "$i" = 5 ] && exit 1
+        sleep 30
+    done
+    spctl -a -vv -t install "$PKG"
+    echo "built $PKG"
 else
     echo "not notarized: set NOTARY_PROFILE"
 fi
