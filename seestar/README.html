@@ -165,11 +165,12 @@
 
   <section class="card" id="app">
   <h2>Mac app</h2>
-  <p><code>seestar/seestar_download.app</code> does the same without Terminal: open it, tick <strong>Delete from the scope after
+  <p>The Mac app does the same without Terminal. Download <code>seestar_download-&lt;version&gt;.pkg</code> from
+  <a href="https://github.com/LukaszRemkowicz/tools/releases/latest">Releases</a>, open it and install; the app goes to Applications. Open the app, tick <strong>Delete from the scope after
   download</strong> and, if wanted, <strong>Keep stacks on the scope (for GoTo from the album)</strong>, then press Start. It runs the copy of
   <code>seestar_download.py</code> inside the app. It needs <code>python3</code> 3.9 or newer; if macOS offers to install the Command Line
-  Developer Tools on first start, accept. After changing <code>seestar_download.py</code>, rebuild the app with
-  <code>seestar/app/build.sh</code>. The window title shows the version.</p>
+  Developer Tools on first start, accept. The app and the installer are signed and notarized by Apple. Build both with
+  <code>NOTARY_PROFILE=&lt;notarytool profile&gt; seestar/app/build.sh</code>; they are not kept in the repository. The window title shows the version.</p>
   </section>
 
   <section class="card" id="version">

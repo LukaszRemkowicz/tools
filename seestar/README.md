@@ -40,11 +40,12 @@ still downloaded.
 
 ## Mac app
 
-`seestar/seestar_download.app` does the same without Terminal: open it, tick **Delete from the scope after
+The Mac app does the same without Terminal. Download `seestar_download-<version>.pkg` from
+[Releases](https://github.com/LukaszRemkowicz/tools/releases/latest), open it and install; the app goes to Applications. Open the app, tick **Delete from the scope after
 download** and, if wanted, **Keep stacks on the scope (for GoTo from the album)**, then press Start. It runs the copy of
 `seestar_download.py` inside the app. It needs `python3` 3.9 or newer; if macOS offers to install the Command Line
-Developer Tools on first start, accept. After changing `seestar_download.py`, rebuild the app with
-`seestar/app/build.sh`. The window title shows the version.
+Developer Tools on first start, accept. The app and the installer are signed and notarized by Apple. Build both with
+`NOTARY_PROFILE=<notarytool profile> seestar/app/build.sh`; they are not kept in the repository. The window title shows the version.
 
 ## Version
 
