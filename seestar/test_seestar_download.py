@@ -1,4 +1,4 @@
-import contextlib, http.server, io, json, os, socketserver, sys, tempfile, threading, unittest
+import contextlib, http.server, io, json, os, socketserver, sys, tempfile, threading, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import seestar_download as s
 
@@ -76,7 +76,9 @@ class Download(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dest:
             self.assertEqual(s.main(['--dest', dest]), 0)
             self.assertEqual(read(dest, 'M 42', 'Stacked_2_M 42.fit'), FIT)
-            self.assertEqual(read(dest, 'M 42_sub', 'Light_M 42_1.fit'), SUB)
+            day = time.strftime('%d-%m-%Y')
+            self.assertEqual(read(dest, 'M 42_sub', day, 'Light_M 42_1_0001.fit'), SUB)      # numbered by time
+            self.assertEqual(read(dest, 'M 42_sub', day, 'Light_M 42_2_0002.fit'), SUB * 2)
             self.assertFalse(os.path.exists(os.path.join(dest, 'M 42', 'Stacked_2_M 42.jpg')))   # missing twin
             paths = [p for p, _ in Http.log]
             self.assertLess(paths.index('/MyWorks/M%2042/Stacked_2_M%2042.fit'),
@@ -103,15 +105,27 @@ class Download(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dest:
             self.assertEqual(s.main(['--dest', dest, '--delete', '--keep-stacks']), 0)
             self.assertEqual(read(dest, 'M 42', 'Stacked_2_M 42.fit'), FIT)               # the stack is downloaded
-            self.assertEqual(Rpc.deleted, ['MyWorks/M 42_sub/Light_M 42_2.fit',
-                                           'MyWorks/M 42_sub/Light_M 42_1.fit'])          # only the subs go
+            self.assertEqual(Rpc.deleted, ['MyWorks/M 42_sub/Light_M 42_1.fit',
+                                           'MyWorks/M 42_sub/Light_M 42_2.fit'])          # only the subs go
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 s.main(['--dest', dest, '--keep-stacks'])                                  # needs --delete
+
+    def test_sub_numbers_continue_within_a_day(self):
+        with tempfile.TemporaryDirectory() as dest:
+            day = time.strftime('%d-%m-%Y')
+            for d, n in (('01-01-2000', 'Light_A_0007.fit'), (day, 'Light_A_0002.fit')):
+                os.makedirs(os.path.join(dest, 'X_sub', d), exist_ok=True)
+                open(os.path.join(dest, 'X_sub', d, n), 'wb').close()
+            open(os.path.join(dest, 'X_sub', 'Light_B.fit'), 'wb').close()
+            self.assertEqual(s.file_sub(dest, 'X_sub', 'Light_B.fit'), os.path.join(day, 'Light_B_0003.fit'))
+            self.assertEqual(s.local_copy(dest, 'X_sub', 'Light_A.fit'),                # found in an older day
+                             os.path.join(dest, 'X_sub', '01-01-2000', 'Light_A_0007.fit'))
+            self.assertIsNone(s.local_copy(dest, 'X_sub', 'Light_C.fit'))
 
     def test_version(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()) as out:
             s.main(['--version'])
-        self.assertEqual(out.getvalue().strip(), 'seestar_download 0.2.0')
+        self.assertEqual(out.getvalue().strip(), 'seestar_download ' + s.__version__)
 
     def test_banner_when_app_drops_and_returns(self):
         states = iter([False, False, True])                             # app gone, still gone, back

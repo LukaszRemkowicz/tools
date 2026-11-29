@@ -149,6 +149,9 @@
     <li>Stop with Ctrl-C at any time. Run the same command again to continue. Finished files are skipped and a half-done
     file continues from its <code>.part</code>.</li>
   </ol>
+  <p>Single frames (subs) go to a folder named after the download day and get a four-digit number in time order:
+  <code>~/Pictures/Seestar/NGC 2070_sub/29-11-2026/Light_NGC 2070_60.0s_LP_20261128-231509_0001.fit</code>. A later download on
+  the same day continues the numbers; the next day starts a new folder from <code>0001</code>. Stacks keep the scope's names.</p>
   <p>The first lines show the target folder and the mode: <span class="pill">download_only</span>(default) or <span class="pill">download_and_delete</span></p>
   <p class="callout"><code>--delete</code> (mode <code>download_and_delete</code>) frees the scope's storage as you go. Each file is deleted from the scope right
   after its copy here is complete. Files downloaded in an earlier run are deleted too, but only after a <code>HEAD</code> request
@@ -178,6 +181,8 @@
   <p>The version lives in one place, <code>__version__</code> in <code>seestar_download.py</code>. <code>--version</code> of both scripts, the app's window
   title and its Info.plist all take it from there; <code>build.sh</code> refuses to build without it.</p>
   <ul>
+    <li><strong>0.3.0</strong>: subs are saved in a folder per download day (<code>DD-MM-YYYY</code>) with a four-digit number of the day.
+      <code>seestar_upload.py</code> takes them from there into the object's <code>_sub</code> album.</li>
     <li><strong>0.2.0</strong>: <code>--keep-stacks</code> (app: <strong>Keep stacks on the scope</strong>) replaces <code>--keep-one-sub</code>, because GoTo from the
     album works from the stack, not from a sub frame. <code>seestar_upload.py</code> puts files back on the scope. Version
     numbers added.</li>
