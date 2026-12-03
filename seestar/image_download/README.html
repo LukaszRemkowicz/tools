@@ -139,9 +139,9 @@
     <li>Open Terminal: press <code>⌘ Space</code>, type <strong>Terminal</strong> and press Return. Go to this <code>tools</code> folder: type <code>cd </code>, drag
     the folder onto the Terminal window and press Return.</li>
     <li>Download only, the photos stay on the scope:
-      <div class="block"><pre><code>python3 seestar/seestar_download.py</code></pre></div>
+      <div class="block"><pre><code>python3 seestar/image_download/seestar_download.py</code></pre></div>
       Or download and delete each photo from the scope once its copy here is complete:
-      <div class="block"><pre><code>python3 seestar/seestar_download.py --delete</code></pre></div>
+      <div class="block"><pre><code>python3 seestar/image_download/seestar_download.py --delete</code></pre></div>
       Files go to <code>~/Pictures/Seestar/&lt;album folder&gt;/</code>. Options: <code>-o DIR</code> / <code>--output DIR</code> (where the photos go),
       <code>--folder NAME</code> (only that album folder, repeatable, e.g. <code>--folder "NGC 292"</code>), <code>--keep-stacks</code> (with
       <code>--delete</code>, see below), <code>--version</code>.
@@ -173,7 +173,7 @@
   download</strong> and, if wanted, <strong>Keep stacks on the scope (for GoTo from the album)</strong>, then press Start. It runs the copy of
   <code>seestar_download.py</code> inside the app. It needs <code>python3</code> 3.9 or newer; if macOS offers to install the Command Line
   Developer Tools on first start, accept. The app and the installer are signed and notarized by Apple. Build both with
-  <code>NOTARY_PROFILE=&lt;notarytool profile&gt; seestar/app/build.sh</code>; they are not kept in the repository. The window title shows the version.</p>
+  <code>NOTARY_PROFILE=&lt;notarytool profile&gt; seestar/image_download/app/build.sh</code>; they are not kept in the repository. The window title shows the version.</p>
   </section>
 
   <section class="card" id="version">
@@ -221,7 +221,7 @@
     remote observatory. These ports and RPC methods are undocumented and may change with app or firmware updates.</li>
   </ul>
   <p>Needs Python 3.9+ (standard library only). Tests:</p>
-  <div class="block"><pre><code>python3 -m unittest seestar/test_seestar_download.py</code></pre></div>
+  <div class="block"><pre><code>python3 -m unittest seestar/image_download/test_seestar_download.py</code></pre></div>
   </section>
 
   <div class="tool-head relay" id="relay"><div class="dot" aria-hidden="true">📡</div><h2 class="tool">seestar_relay</h2></div>
@@ -229,9 +229,9 @@
   <p>Makes a remote Seestar appear as a LAN device to the official Seestar phone app: it answers the app's UDP discovery
   (port 4720) with this machine's address and forwards the scope's TCP ports to an upstream.</p>
   <p>Through the Seestar app's tunnel on this Mac:</p>
-  <div class="block"><pre><code>python3 seestar/seestar_relay.py --via-app</code></pre></div>
+  <div class="block"><pre><code>python3 seestar/image_download/seestar_relay.py --via-app</code></pre></div>
   <p>Straight to the scope's address (replace <code>HOST</code>):</p>
-  <div class="block"><pre><code>python3 seestar/seestar_relay.py --upstream HOST</code></pre></div>
+  <div class="block"><pre><code>python3 seestar/image_download/seestar_relay.py --upstream HOST</code></pre></div>
   <p>Add <code>--ip ADDR</code> to either to announce a different address to the phone.</p>
   <ul>
     <li><code>--via-app</code>: the upstream is the Seestar app's tunnel on this Mac. The app already listens on 4700, 4800, 4801 and
@@ -251,7 +251,7 @@
     <li class="danger">Anyone on the local network can reach the scope through the relay.</li>
   </ul>
   <p>Tests:</p>
-  <div class="block"><pre><code>python3 -m unittest seestar/test_seestar_relay.py</code></pre></div>
+  <div class="block"><pre><code>python3 -m unittest seestar/image_download/test_seestar_relay.py</code></pre></div>
   </section>
 
   <div class="tool-head relay" id="upload"><div class="dot" aria-hidden="true">⬆️</div><h2 class="tool">seestar_upload</h2></div>
@@ -262,7 +262,7 @@
   <div class="block"><pre><code>go install github.com/Praxeis/seestar-link/cmd/seestar@latest
 seestar login</code></pre></div>
   <p>Then upload one album folder (it goes to the album of the same name) or single files:</p>
-  <div class="block"><pre><code>python3 seestar/seestar_upload.py ~/Pictures/Seestar/"NGC 2070"</code></pre></div>
+  <div class="block"><pre><code>python3 seestar/image_download/seestar_upload.py ~/Pictures/Seestar/"NGC 2070"</code></pre></div>
   <ul>
     <li>A stack (<code>Stacked_*.fit</code>) goes up with its JPG and a fresh thumbnail (<code>*_thn.jpg</code>, 532 px, made from the JPG), the
     three files the album shows. Sub frames and photos go up alone; the album shows them without a thumbnail.</li>
@@ -277,7 +277,7 @@ seestar login</code></pre></div>
   <p>Tested on 2026-11-28 with a Seestar S50 Pro (firmware 9.75): one sub and the NGC 2070 stack with its JPG and thumbnail;
   GoTo from the album worked with the stack.</p>
   <p>Tests:</p>
-  <div class="block"><pre><code>python3 -m unittest seestar/test_seestar_upload.py</code></pre></div>
+  <div class="block"><pre><code>python3 -m unittest seestar/image_download/test_seestar_upload.py</code></pre></div>
   </section>
 </main>
 <script>

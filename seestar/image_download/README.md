@@ -15,11 +15,11 @@ This script resumes every file from the last byte it received and waits for you 
    the folder onto the Terminal window and press Return.
 3. Download only, the photos stay on the scope:
 
-       python3 seestar/seestar_download.py
+       python3 seestar/image_download/seestar_download.py
 
    Or download and delete each photo from the scope once its copy here is complete:
 
-       python3 seestar/seestar_download.py --delete
+       python3 seestar/image_download/seestar_download.py --delete
 
    Files go to `~/Pictures/Seestar/<album folder>/`. Options: `-o DIR` / `--output DIR` (where the photos go),
    `--folder NAME` (only that album folder, repeatable, e.g. `--folder "NGC 292"`), `--keep-stacks` (with
@@ -49,7 +49,7 @@ The Mac app does the same without Terminal. Download `seestar_download-<version>
 download** and, if wanted, **Keep stacks on the scope (for GoTo from the album)**, then press Start. It runs the copy of
 `seestar_download.py` inside the app. It needs `python3` 3.9 or newer; if macOS offers to install the Command Line
 Developer Tools on first start, accept. The app and the installer are signed and notarized by Apple. Build both with
-`NOTARY_PROFILE=<notarytool profile> seestar/app/build.sh`; they are not kept in the repository. The window title shows the version.
+`NOTARY_PROFILE=<notarytool profile> seestar/image_download/app/build.sh`; they are not kept in the repository. The window title shows the version.
 
 ## Version
 
@@ -96,7 +96,7 @@ are large.
 
 Needs Python 3.9+ (standard library only). Tests:
 
-    python3 -m unittest seestar/test_seestar_download.py
+    python3 -m unittest seestar/image_download/test_seestar_download.py
 
 ## seestar_relay
 
@@ -105,11 +105,11 @@ Makes a remote Seestar appear as a LAN device to the official Seestar phone app:
 
 Through the Seestar app's tunnel on this Mac:
 
-    python3 seestar/seestar_relay.py --via-app
+    python3 seestar/image_download/seestar_relay.py --via-app
 
 Straight to the scope's address (replace `HOST`):
 
-    python3 seestar/seestar_relay.py --upstream HOST
+    python3 seestar/image_download/seestar_relay.py --upstream HOST
 
 Add `--ip ADDR` to either to announce a different address to the phone.
 
@@ -133,7 +133,7 @@ Limits:
 
 Tests:
 
-    python3 -m unittest seestar/test_seestar_relay.py
+    python3 -m unittest seestar/image_download/test_seestar_relay.py
 
 ## seestar_upload
 
@@ -146,7 +146,7 @@ again. The scope takes new files only on its SMB share, which the Seestar app's 
 
 Then upload one album folder (it goes to the album of the same name) or single files:
 
-    python3 seestar/seestar_upload.py ~/Pictures/Seestar/"NGC 2070"
+    python3 seestar/image_download/seestar_upload.py ~/Pictures/Seestar/"NGC 2070"
 
 - A stack (`Stacked_*.fit`) goes up with its JPG and a fresh thumbnail (`*_thn.jpg`, 532 px, made from the JPG), the
   three files the album shows. Sub frames and photos go up alone; the album shows them without a thumbnail.
@@ -163,4 +163,4 @@ GoTo from the album worked with the stack.
 
 Tests:
 
-    python3 -m unittest seestar/test_seestar_upload.py
+    python3 -m unittest seestar/image_download/test_seestar_upload.py
