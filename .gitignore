@@ -1,4 +1,4 @@
 .DS_Store
 __pycache__/
-seestar/seestar_download.app/
-seestar/*.pkg
+seestar/image_download/seestar_download.app/
+seestar/image_download/*.pkg

@@ -1,0 +1,30 @@
+# sky_map
+
+seestar-sky-map shows the latest frame of the AllSky camera from [nebulanest.online](https://www.nebulanest.online/) in a
+small panel stuck to the top-right corner of the Seestar Mac app window.
+
+- The panel follows the Seestar window when it moves or resizes and sits right above it in the window order, so a window
+  that covers Seestar covers the panel too. It hides when Seestar is minimised, hidden, closed or on another Space.
+- The frame (`https://nebulanest.online/latest.jpg`) refreshes every 60 s, like the page. If a frame fails to load, the
+  previous one stays.
+- Right-click the panel to refresh now, open nebulanest.online or quit. The app has no Dock icon.
+- It needs no Screen Recording or Accessibility permission: it reads only the position of the Seestar window.
+
+## Install
+
+Download `seestar-sky-map-<version>.pkg` from [Releases](https://github.com/LukaszRemkowicz/tools/releases), open it and
+install; the app goes to Applications. To start it with the Mac, add it in System Settings → General → Login Items.
+The app and the installer are signed and notarized by Apple.
+
+## Build
+
+`NOTARY_PROFILE=<notarytool profile> seestar/sky_map/app/build.sh` builds the signed and notarized app in a temporary
+folder and leaves only the signed and notarized installer, `~/Downloads/seestar-sky-map-<version>.pkg`; nothing is written
+into the project. Without `NOTARY_PROFILE` it only builds and signs the app as a check. The build ends with a self-check
+of the panel placement. The panel width is `panelWidth` in `seestar-sky-map.swift`.
+
+## Version
+
+The version lives in one place, `appVersion` in `seestar-sky-map.swift`. Info.plist and the right-click menu take it from there.
+
+- **0.1.0**: first version.
