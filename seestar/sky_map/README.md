@@ -4,7 +4,9 @@ seestar-sky-map shows the latest frame of the AllSky camera from [nebulanest.onl
 small panel stuck to the top-right corner of the Seestar Mac app window.
 
 - The panel follows the Seestar window when it moves or resizes and sits right above it in the window order, so a window
-  that covers Seestar covers the panel too. It hides when Seestar is minimised, hidden, closed or on another Space.
+  that covers Seestar covers the panel too. It hides with the Seestar window (minimised, hidden or on another Space).
+  While Seestar is not running, the panel shows on its own, on top of all windows and draggable (on the first start in
+  the top-right corner of the main screen), and it jumps to the Seestar window once Seestar starts.
 - The frame (`https://nebulanest.online/latest.jpg`) refreshes every 60 s, like the page. If a frame fails to load, the
   previous one stays.
 - Right-click the panel to refresh now, open nebulanest.online, detach it from Seestar or attach it back, pin it to a

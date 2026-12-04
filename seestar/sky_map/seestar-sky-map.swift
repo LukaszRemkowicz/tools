@@ -1,5 +1,6 @@
 // seestar-sky-map: the nebulanest.online AllSky frame in a small panel stuck to the top-right corner of the Seestar window.
 // Visible whenever the Seestar window is, stacked right above it; follows it when it moves or resizes.
+// While Seestar is not running at all, the map shows on its own, on top, until Seestar starts.
 // Detached it floats on top, can be dragged or pinned to a screen corner; mode and place survive a restart.
 import Cocoa
 
@@ -67,6 +68,9 @@ final class Dock: NSObject, NSApplicationDelegate {
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 2
         view.layer?.borderColor = NSColor(white: 1, alpha: 0.35).cgColor
+        if !panel.setFrameUsingName("panel") { // first start: top-right corner of the main screen
+            panel.setFrameOrigin(cornerOrigin(1, size: panel.frame.size, in: (NSScreen.main ?? NSScreen.screens[0]).visibleFrame))
+        }
         panel.setFrameAutosaveName("panel") // keeps the detached place between launches; macOS moves it back on screen
         apply()
         refresh()
@@ -111,10 +115,14 @@ final class Dock: NSObject, NSApplicationDelegate {
 
     func follow() {
         guard attached else { return }
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: seestarID).first?.processIdentifier,
-              let (win, number) = seestarWindow(pid: pid),
+        let pid = NSRunningApplication.runningApplications(withBundleIdentifier: seestarID).first?.processIdentifier
+        // Seestar not running: show the map on its own, on top and draggable, until Seestar starts.
+        let alone = pid == nil
+        if panel.isMovable != alone { panel.isMovable = alone; panel.level = alone ? .floating : .normal }
+        if alone { if !panel.isVisible { panel.orderFront(nil) }; return }
+        guard let pid, let (win, number) = seestarWindow(pid: pid),
               let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: win.midX, y: win.midY)) })
-        else { panel.orderOut(nil); return } // Seestar closed, hidden, minimised or on another Space
+        else { panel.orderOut(nil); return } // Seestar hidden, minimised or on another Space: hide with it
         let f = place(win, in: screen.visibleFrame, aspect: aspect)
         if panel.frame != f { panel.setFrame(f, display: true) }
         panel.order(.above, relativeTo: number) // sit right above Seestar's window, like part of it
