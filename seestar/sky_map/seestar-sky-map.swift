@@ -1,5 +1,6 @@
 // seestar-sky-map: the nebulanest.online AllSky frame in a small panel stuck to the top-right corner of the Seestar window.
 // Visible whenever the Seestar window is, stacked right above it; follows it when it moves or resizes.
+// Detached it floats on top, can be dragged or pinned to a screen corner; mode and place survive a restart.
 import Cocoa
 
 let appVersion = "0.1.0" // single source: app/build.sh reads it for Info.plist
@@ -16,17 +17,40 @@ func place(_ win: NSRect, in screen: NSRect, aspect: CGFloat) -> NSRect {
     return NSRect(x: min(win.maxX, screen.maxX - w), y: win.maxY - h, width: w, height: h)
 }
 
+/// Origin that puts a panel of `size` into corner `tag` of `screen`: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
+func cornerOrigin(_ tag: Int, size: NSSize, in screen: NSRect) -> NSPoint {
+    let s = screen.insetBy(dx: 10, dy: 10)
+    return NSPoint(x: tag % 2 == 0 ? s.minX : s.maxX - size.width, y: tag < 2 ? s.maxY - size.height : s.minY)
+}
+
+/// Image view the borderless panel can be dragged by (when the panel is movable, i.e. detached).
+final class DragImageView: NSImageView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
 final class Dock: NSObject, NSApplicationDelegate {
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+    // A non-resizable window gets only its position back from the autosave, so the size must start right.
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelWidth * 3 / 4),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let view = NSImageView()
+    let view = DragImageView()
     var aspect: CGFloat = 4.0 / 3.0
+    var attached = UserDefaults.standard.object(forKey: "attached") as? Bool ?? true
+    let attachItem = NSMenuItem(title: "", action: #selector(toggleAttached), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ note: Notification) {
         view.imageScaling = .scaleProportionallyUpOrDown
         let menu = NSMenu()
         menu.addItem(withTitle: "Odśwież teraz", action: #selector(refresh), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Otwórz nebulanest.online", action: #selector(openPage), keyEquivalent: "").target = self
+        attachItem.target = self
+        menu.addItem(attachItem)
+        let corners = NSMenu()
+        for (tag, title) in ["Lewy górny", "Prawy górny", "Lewy dolny", "Prawy dolny"].enumerated() {
+            let item = corners.addItem(withTitle: title, action: #selector(pin(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+        }
+        menu.setSubmenu(corners, for: menu.addItem(withTitle: "Przypnij w rogu ekranu", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(withTitle: "seestar-sky-map \(appVersion)", action: nil, keyEquivalent: "") // no action: shown disabled
         menu.addItem(withTitle: "Zamknij seestar-sky-map", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
@@ -35,12 +59,16 @@ final class Dock: NSObject, NSApplicationDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear // the rounded layer below gives the shape
         panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.isMovable = false // only while detached
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.black.cgColor
         view.layer?.cornerRadius = 10
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 2
         view.layer?.borderColor = NSColor(white: 1, alpha: 0.35).cgColor
+        panel.setFrameAutosaveName("panel") // keeps the detached place between launches; macOS moves it back on screen
+        apply()
         refresh()
         Timer.scheduledTimer(withTimeInterval: refreshSeconds, repeats: true) { _ in self.refresh() }
         Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { _ in self.follow() }
@@ -59,7 +87,30 @@ final class Dock: NSObject, NSApplicationDelegate {
 
     @objc func openPage() { NSWorkspace.shared.open(pageURL) }
 
+    @objc func toggleAttached() {
+        attached.toggle()
+        apply()
+    }
+
+    @objc func pin(_ item: NSMenuItem) {
+        attached = false
+        apply()
+        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        panel.setFrameOrigin(cornerOrigin(item.tag, size: panel.frame.size, in: screen.visibleFrame))
+    }
+
+    /// Detached: the panel stays where it is, can be dragged and floats on top (the app has no Dock icon to bring it
+    /// forward). Attached: it snaps back to Seestar on the next follow(). The mode is remembered for the next launch.
+    func apply() {
+        UserDefaults.standard.set(attached, forKey: "attached")
+        attachItem.title = attached ? "Odłącz od Seestara" : "Przyczep do Seestara"
+        panel.isMovable = !attached
+        panel.level = attached ? .normal : .floating
+        if !attached { panel.orderFront(nil) }
+    }
+
     func follow() {
+        guard attached else { return }
         guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: seestarID).first?.processIdentifier,
               let (win, number) = seestarWindow(pid: pid),
               let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: win.midX, y: win.midY)) })
@@ -90,6 +141,9 @@ if CommandLine.arguments.contains("--selftest") {
     precondition(place(NSRect(x: 0, y: 100, width: 800, height: 600), in: s, aspect: 4 / 3) == NSRect(x: 800, y: 280, width: 560, height: 420))
     precondition(place(NSRect(x: 1400, y: 100, width: 600, height: 600), in: s, aspect: 4 / 3) == NSRect(x: 1440, y: 280, width: 560, height: 420))
     precondition(place(NSRect(x: 0, y: 0, width: 800, height: 300), in: s, aspect: 4 / 3) == NSRect(x: 800, y: 0, width: 400, height: 300))
+    let size = NSSize(width: 560, height: 420)
+    precondition(cornerOrigin(0, size: size, in: s) == NSPoint(x: 10, y: 570))
+    precondition(cornerOrigin(3, size: size, in: s) == NSPoint(x: 1430, y: 10))
     print("selftest ok")
     exit(0)
 }

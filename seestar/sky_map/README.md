@@ -7,7 +7,11 @@ small panel stuck to the top-right corner of the Seestar Mac app window.
   that covers Seestar covers the panel too. It hides when Seestar is minimised, hidden, closed or on another Space.
 - The frame (`https://nebulanest.online/latest.jpg`) refreshes every 60 s, like the page. If a frame fails to load, the
   previous one stays.
-- Right-click the panel to refresh now, open nebulanest.online or quit. The app has no Dock icon.
+- Right-click the panel to refresh now, open nebulanest.online, detach it from Seestar or attach it back, pin it to a
+  screen corner, or quit. The app has no Dock icon.
+- Detached, the panel stays where it is, can be dragged anywhere and stays on top of all windows, with or without
+  Seestar. **Pin to screen corner** detaches it and puts it into the chosen corner of its screen. Attached again, it
+  jumps back to the Seestar window. Attached or detached, and the detached place, are kept for the next start.
 - It needs no Screen Recording or Accessibility permission: it reads only the position of the Seestar window.
 
 ## Install
