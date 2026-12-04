@@ -1,7 +1,7 @@
 // seestar-sky-map: the nebulanest.online AllSky frame in a small panel stuck to the top-right corner of the Seestar window.
 // Visible whenever the Seestar window is, stacked right above it; follows it when it moves or resizes.
 // While Seestar is not running at all, the map shows on its own, on top, until Seestar starts.
-// Detached it floats on top, can be dragged or pinned to a screen corner; mode and place survive a restart.
+// Detached it can be dragged or pinned to a screen corner and, if wanted, floats on top; all of it survives a restart.
 import Cocoa
 
 let appVersion = "0.1.0" // single source: app/build.sh reads it for Info.plist
@@ -36,7 +36,10 @@ final class Dock: NSObject, NSApplicationDelegate {
     let view = DragImageView()
     var aspect: CGFloat = 4.0 / 3.0
     var attached = UserDefaults.standard.object(forKey: "attached") as? Bool ?? true
+    var onTop = UserDefaults.standard.object(forKey: "onTop") as? Bool ?? true
+    var alone = false // attached, but Seestar is not running: the panel shows on its own
     let attachItem = NSMenuItem(title: "", action: #selector(toggleAttached), keyEquivalent: "")
+    let onTopItem = NSMenuItem(title: "Zawsze na wierzchu", action: #selector(toggleOnTop), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ note: Notification) {
         view.imageScaling = .scaleProportionallyUpOrDown
@@ -52,6 +55,8 @@ final class Dock: NSObject, NSApplicationDelegate {
             item.tag = tag
         }
         menu.setSubmenu(corners, for: menu.addItem(withTitle: "Przypnij w rogu ekranu", action: nil, keyEquivalent: ""))
+        onTopItem.target = self
+        menu.addItem(onTopItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "seestar-sky-map \(appVersion)", action: nil, keyEquivalent: "") // no action: shown disabled
         menu.addItem(withTitle: "Zamknij seestar-sky-map", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
@@ -96,6 +101,17 @@ final class Dock: NSObject, NSApplicationDelegate {
         apply()
     }
 
+    @objc func toggleOnTop() {
+        onTop.toggle()
+        apply()
+    }
+
+    /// Opening the app again (e.g. `open -a seestar-sky-map`) brings a free panel forward, also when it is not on top.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !attached || alone { panel.orderFrontRegardless() }
+        return false
+    }
+
     @objc func pin(_ item: NSMenuItem) {
         attached = false
         apply()
@@ -103,26 +119,28 @@ final class Dock: NSObject, NSApplicationDelegate {
         panel.setFrameOrigin(cornerOrigin(item.tag, size: panel.frame.size, in: screen.visibleFrame))
     }
 
-    /// Detached: the panel stays where it is, can be dragged and floats on top (the app has no Dock icon to bring it
-    /// forward). Attached: it snaps back to Seestar on the next follow(). The mode is remembered for the next launch.
+    /// Free (detached, or attached while Seestar is not running): the panel stays where it is, can be dragged and, with
+    /// "Zawsze na wierzchu", floats on top of all windows. Attached: it snaps back to Seestar on the next follow().
+    /// Both switches are remembered for the next launch.
     func apply() {
         UserDefaults.standard.set(attached, forKey: "attached")
+        UserDefaults.standard.set(onTop, forKey: "onTop")
         attachItem.title = attached ? "Odłącz od Seestara" : "Przyczep do Seestara"
-        panel.isMovable = !attached
-        panel.level = attached ? .normal : .floating
-        if !attached { panel.orderFront(nil) }
+        onTopItem.state = onTop ? .on : .off
+        let free = !attached || alone
+        panel.isMovable = free
+        panel.level = free && onTop ? .floating : .normal
+        if free { panel.orderFrontRegardless() }
     }
 
     func follow() {
         guard attached else { return }
         let pid = NSRunningApplication.runningApplications(withBundleIdentifier: seestarID).first?.processIdentifier
-        // Seestar not running: show the map on its own, on top and draggable, until Seestar starts.
-        let alone = pid == nil
-        if panel.isMovable != alone { panel.isMovable = alone; panel.level = alone ? .floating : .normal }
-        if alone { if !panel.isVisible { panel.orderFront(nil) }; return }
+        if alone != (pid == nil) { alone = pid == nil; apply() } // Seestar quit or started
+        // Not running: the map shows on its own (apply). Running but hidden, minimised or on another Space: hide with it.
         guard let pid, let (win, number) = seestarWindow(pid: pid),
               let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: win.midX, y: win.midY)) })
-        else { panel.orderOut(nil); return } // Seestar hidden, minimised or on another Space: hide with it
+        else { if !alone { panel.orderOut(nil) }; return }
         let f = place(win, in: screen.visibleFrame, aspect: aspect)
         if panel.frame != f { panel.setFrame(f, display: true) }
         panel.order(.above, relativeTo: number) // sit right above Seestar's window, like part of it
