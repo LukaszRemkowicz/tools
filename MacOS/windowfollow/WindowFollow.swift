@@ -3,6 +3,8 @@ import AppKit
 import ApplicationServices
 import ServiceManagement
 
+let appVersion = "0.1.0" // single source: app/build.sh reads it for Info.plist
+
 // MARK: pure helpers (AX coords: origin top-left of the menu-bar screen, y down)
 
 func axRect(_ ns: CGRect, primaryHeight: CGFloat) -> CGRect {
@@ -145,6 +147,7 @@ if let img = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDe
     statusItem.button?.title = "WF"
 }
 let menu = NSMenu()
+menu.addItem(withTitle: "WindowFollow \(appVersion)", action: nil, keyEquivalent: "") // no action: shown disabled
 menu.addItem(withTitle: "Quit WindowFollow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = app
 statusItem.menu = menu
 

@@ -1,35 +1,42 @@
-# WindowFollow
+# windowfollow
 
-Keeps extra windows on the display you are working on. Many apps (Photos' Info, inspectors, new document windows) open them on the built-in display, the one with the menu bar, even when the app's main window is on an external monitor. WindowFollow moves each such window to its app's main-window display, centered.
+WindowFollow keeps new windows on the display you are working on. Many apps (Photos' Info, inspectors, new document
+windows) open them on the built-in display, the one with the menu bar, even when the app's main window is on an external
+monitor. WindowFollow moves such a window to its app's main-window display, centered in the area under the menu bar.
 
-It acts only when a new window opens on another display than its app's main window. Windows that open on the same display, and windows you drag later, are left to macOS. It uses the Accessibility API. No code injection, SIP stays on.
+- It acts only when a new window opens on another display than its app's largest window. Windows that open on the same
+  display, and windows you drag later, are left to macOS.
+- A panel remembered on the other display does not arrive there: macOS pushes it just inside the app's display, flush
+  against the shared edge, before WindowFollow sees it. A panel that opens flush against that edge counts as coming from
+  the other display and is centered, so a panel you park exactly on that edge also opens centered. Standard windows are
+  not treated this way, because windows tiled to half a screen touch that edge too.
+- Full-screen windows, windows that cover a whole display (presentations, video) and windows an app restores in its
+  first 2 s after launch are left alone.
+- The window is moved as soon as macOS reports it; macOS reports it only once it is on screen, so it can show on the
+  other display for one frame.
+- It needs the Accessibility permission. A ⚠︎ next to the menu bar icon means the permission is missing. The menu shows
+  the version and Quit; the app has no Dock icon.
 
-## How to
+## Install
 
-1. Signing certificate: reuses PathBar's, see [PathBar step 1](../pathbar/README.md#1-create-a-signing-certificate-once). Without it the app is ad-hoc signed and you must remove and re-add it in Accessibility after every rebuild.
-2. Build and run:
+Download `WindowFollow-<version>.pkg` from [Releases](https://github.com/LukaszRemkowicz/tools/releases), open it and
+install; the app goes to Applications. The app and the installer are signed and notarized by Apple.
 
-   ```sh
-   ./build.sh                            # builds ~/Applications/WindowFollow.app, signs it, runs a self-test
-   open ~/Applications/WindowFollow.app  # menu bar icon: two overlapping rectangles
-   ```
+Then give it the Accessibility permission: System Settings → Privacy & Security → Accessibility → **+** →
+Applications → WindowFollow → Open, and switch it on. WindowFollow picks the permission up within 2 s.
 
-3. Grant Accessibility (once): System Settings → Privacy & Security → Accessibility → **+** → ⇧⌘G, paste `~/Applications/WindowFollow.app` → Open, switch on. WindowFollow picks the grant up within 2 s, no restart needed. A ⚠︎ next to the menu bar icon means the permission is missing: select WindowFollow in the list, click **−**, and add it again with **+**.
+WindowFollow adds itself to Login Items on its first start. Turn it off in System Settings → General → Login Items; it
+will not add itself again.
 
-WindowFollow adds itself to Login Items on first launch. Turn it off in System Settings → General → Login Items; it will not re-add itself.
+## Build
 
-## Uninstall
+`NOTARY_PROFILE=<notarytool profile> MacOS/windowfollow/app/build.sh` builds the signed and notarized app in a
+temporary folder and leaves only the signed and notarized installer, `~/Downloads/WindowFollow-<version>.pkg`; nothing
+is written into the project. Without `NOTARY_PROFILE` it only builds and signs the app as a check. The build ends with a
+self-check of the screen coordinates and the centering.
 
-```sh
-pkill -x WindowFollow
-rm -rf ~/Applications/WindowFollow.app
-```
+## Version
 
-Then remove WindowFollow from Login Items and from the Accessibility list.
+The version lives in one place, `appVersion` in `WindowFollow.swift`. Info.plist and the menu take it from there.
 
-## Known limits
-
-- If the main window is in native full screen, new windows are left alone: moved into a full-screen Space they would hide behind it.
-- Windows that cover a whole display (presentations, video) are left alone.
-- Windows an app restores in its first 2 s after launch keep their own placement.
-- A panel remembered on the other display does not arrive there: macOS pushes it just inside the app's display, flush against the shared edge. WindowFollow treats a panel that opens flush against that edge as coming from the other display and centers it, so a panel you park exactly on that edge also opens centered.
+- **0.1.0**: first version.
