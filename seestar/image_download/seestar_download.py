@@ -8,7 +8,7 @@ Every file is written to NAME.part first and resumed from the last byte after an
 import argparse, collections, enum, errno, http.client, json, os, re, socket, subprocess, sys, time, urllib.error
 import urllib.parse, urllib.request
 
-__version__ = '0.3.0'   # also read by seestar_relay.py and app/build.sh
+__version__ = '0.4.0'   # also read by seestar_relay.py and app/build.sh
 RPC_ADDR = ('127.0.0.1', 4700)
 HTTP_BASE = 'http://127.0.0.1:40080/'
 ROOT = 'MyWorks'
@@ -198,8 +198,8 @@ def download(folder, name, dest):
 
 
 def local_copy(dest, folder, name):
-    """Path of the downloaded copy, or None. A sub is at dest/folder/DD-MM-YYYY/STEM_NNNN.EXT (before 0.3.0: at
-    dest/folder/name)."""
+    """Path of the downloaded copy, or None. A sub is at dest/folder/STEM_NNNN.EXT (0.3.0 put it in a DD-MM-YYYY
+    subfolder, before that it kept the scope's name)."""
     plain = os.path.join(dest, folder, name)
     if os.path.exists(plain):
         return plain
@@ -207,23 +207,22 @@ def local_copy(dest, folder, name):
     if folder.endswith('_sub') and os.path.isdir(sub):
         stem, ext = os.path.splitext(name)
         numbered = re.compile(re.escape(stem) + r'_\d{4,}' + re.escape(ext))
-        for day in sorted(os.listdir(sub)):
-            if os.path.isdir(os.path.join(sub, day)):
-                for f in os.listdir(os.path.join(sub, day)):
+        for d in [sub] + [os.path.join(sub, x) for x in sorted(os.listdir(sub))]:
+            if os.path.isdir(d):
+                for f in os.listdir(d):
                     if numbered.fullmatch(f):
-                        return os.path.join(sub, day, f)
+                        return os.path.join(d, f)
     return None
 
 
 def file_sub(dest, folder, name):
-    """Move a finished sub into today's folder with the next number of the day: DD-MM-YYYY/STEM_0001.EXT."""
-    day = os.path.join(dest, folder, time.strftime('%d-%m-%Y'))
-    os.makedirs(day, exist_ok=True)
-    taken = [int(m.group(1)) for f in os.listdir(day) for m in [re.search(r'_(\d{4,})\.[^.]+$', f)] if m]
+    """Rename a finished sub to STEM_NNNN.EXT, the next number in its object's folder."""
+    sub = os.path.join(dest, folder)
+    taken = [int(m.group(1)) for f in os.listdir(sub) for m in [re.search(r'_(\d{4,})\.[^.]+$', f)] if m]
     stem, ext = os.path.splitext(name)
-    out = os.path.join(day, '%s_%04d%s' % (stem, max(taken, default=0) + 1, ext))
-    os.replace(os.path.join(dest, folder, name), out)
-    return os.path.relpath(out, os.path.join(dest, folder))
+    out = '%s_%04d%s' % (stem, max(taken, default=0) + 1, ext)
+    os.replace(os.path.join(sub, name), os.path.join(sub, out))
+    return out
 
 
 def fetch(folder, name, optional, dest):
