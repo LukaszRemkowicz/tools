@@ -76,9 +76,8 @@ class Download(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dest:
             self.assertEqual(s.main(['--dest', dest]), 0)
             self.assertEqual(read(dest, 'M 42', 'Stacked_2_M 42.fit'), FIT)
-            day = time.strftime('%d-%m-%Y')
-            self.assertEqual(read(dest, 'M 42_sub', day, 'Light_M 42_1_0001.fit'), SUB)      # numbered by time
-            self.assertEqual(read(dest, 'M 42_sub', day, 'Light_M 42_2_0002.fit'), SUB * 2)
+            self.assertEqual(read(dest, 'M 42_sub', 'Light_M 42_1_0001.fit'), SUB)           # numbered by time
+            self.assertEqual(read(dest, 'M 42_sub', 'Light_M 42_2_0002.fit'), SUB * 2)
             self.assertFalse(os.path.exists(os.path.join(dest, 'M 42', 'Stacked_2_M 42.jpg')))   # missing twin
             paths = [p for p, _ in Http.log]
             self.assertLess(paths.index('/MyWorks/M%2042/Stacked_2_M%2042.fit'),
@@ -110,17 +109,17 @@ class Download(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 s.main(['--dest', dest, '--keep-stacks'])                                  # needs --delete
 
-    def test_sub_numbers_continue_within_a_day(self):
+    def test_sub_numbers_continue_in_the_object_folder(self):
         with tempfile.TemporaryDirectory() as dest:
-            day = time.strftime('%d-%m-%Y')
-            for d, n in (('01-01-2000', 'Light_A_0007.fit'), (day, 'Light_A_0002.fit')):
-                os.makedirs(os.path.join(dest, 'X_sub', d), exist_ok=True)
-                open(os.path.join(dest, 'X_sub', d, n), 'wb').close()
-            open(os.path.join(dest, 'X_sub', 'Light_B.fit'), 'wb').close()
-            self.assertEqual(s.file_sub(dest, 'X_sub', 'Light_B.fit'), os.path.join(day, 'Light_B_0003.fit'))
-            self.assertEqual(s.local_copy(dest, 'X_sub', 'Light_A.fit'),                # found in an older day
+            os.makedirs(os.path.join(dest, 'X_sub', '01-01-2000'))
+            for n in ('01-01-2000/Light_A_0007.fit', 'Light_C_0002.fit', 'Light_B.fit'):
+                open(os.path.join(dest, 'X_sub', n), 'wb').close()
+            self.assertEqual(s.file_sub(dest, 'X_sub', 'Light_B.fit'), 'Light_B_0003.fit')     # no day folder
+            self.assertEqual(s.local_copy(dest, 'X_sub', 'Light_C.fit'),
+                             os.path.join(dest, 'X_sub', 'Light_C_0002.fit'))
+            self.assertEqual(s.local_copy(dest, 'X_sub', 'Light_A.fit'),                # 0.3.0 day folder
                              os.path.join(dest, 'X_sub', '01-01-2000', 'Light_A_0007.fit'))
-            self.assertIsNone(s.local_copy(dest, 'X_sub', 'Light_C.fit'))
+            self.assertIsNone(s.local_copy(dest, 'X_sub', 'Light_D.fit'))
 
     def test_version(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()) as out:

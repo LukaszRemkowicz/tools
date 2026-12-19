@@ -27,9 +27,9 @@ This script resumes every file from the last byte it received and waits for you 
 4. Stop with Ctrl-C at any time. Run the same command again to continue. Finished files are skipped and a half-done
    file continues from its `.part`.
 
-Single frames (subs) go to a folder named after the download day and get a four-digit number in time order:
-`~/Pictures/Seestar/NGC 2070_sub/29-11-2026/Light_NGC 2070_60.0s_LP_20261128-231509_0001.fit`. A later download on
-the same day continues the numbers; the next day starts a new folder from `0001`. Stacks keep the scope's names.
+Single frames (subs) get a four-digit number in time order, which continues in the object's folder from one download
+to the next: `~/Pictures/Seestar/NGC 2070_sub/Light_NGC 2070_60.0s_LP_20261128-231509_0001.fit`. Stacks keep the
+scope's names.
 
 The first lines show the target folder and the mode: `download_only` (default) or `download_and_delete`.
 
@@ -56,6 +56,8 @@ Developer Tools on first start, accept. The app and the installer are signed and
 The version lives in one place, `__version__` in `seestar_download.py`. `--version` of both scripts, the app's window
 title and its Info.plist all take it from there; `build.sh` refuses to build without it.
 
+- **0.4.0**: no more download-day folders; subs go straight into the object's `_sub` folder and their numbers
+  continue there. Subs already in 0.3.0 day folders stay where they are and are still recognised as downloaded.
 - **0.3.0**: subs are saved in a folder per download day (`DD-MM-YYYY`) with a four-digit number of the day.
   `seestar_upload.py` takes them from there into the object's `_sub` album.
 - **0.2.0**: `--keep-stacks` (app: **Keep stacks on the scope**) replaces `--keep-one-sub`, because GoTo from the
