@@ -24,22 +24,19 @@ func run(_ path: String, _ args: [String]) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
-// "13G" / "1958M" / "992K" / "512B" (top's MEM column, optionally with + or -) -> bytes
-func parseSize(_ s: String) -> Double? {
-    let t = s.trimmingCharacters(in: CharacterSet(charactersIn: "+-"))
-    guard let unit = t.last, let n = Double(t.dropLast()) else { return Double(t) }
-    switch unit { case "G": return n * 1e9; case "M": return n * 1e6; case "K": return n * 1e3; case "B": return n; default: return nil }
-}
-
 func fmtBytes(_ b: Double) -> String { b >= 1e9 ? String(format: "%.1f GB", b / 1e9) : String(format: "%.0f MB", b / 1e6) }
 
-func snapshot() -> [Int32: Proc] {
-    // Real memory footprint (what Activity Monitor calls "Memory") comes from top; rss from ps undercounts swapped-out memory.
-    var footprint: [Int32: Double] = [:]
-    for line in run("/usr/bin/top", ["-l", "1", "-o", "mem", "-n", "60", "-stats", "pid,mem"]).split(separator: "\n") {
-        let f = line.split(separator: " ", omittingEmptySubsequences: true)
-        if f.count == 2, let pid = Int32(f[0]), let m = parseSize(String(f[1])) { footprint[pid] = m }
+// Real memory footprint (what Activity Monitor calls "Memory"), read straight from the kernel instead of spawning top.
+// Fails (nil) for other users' processes such as root daemons; the caller falls back to rss then.
+func footprint(_ pid: Int32) -> Double? {
+    var info = rusage_info_v2()
+    let ok = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
     }
+    return ok == 0 ? Double(info.ri_phys_footprint) : nil
+}
+
+func snapshot() -> [Int32: Proc] {
     var args: [Int32: String] = [:]
     for line in run("/bin/ps", ["-Axo", "pid=,args="]).split(separator: "\n") {
         let f = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
@@ -50,7 +47,7 @@ func snapshot() -> [Int32: Proc] {
         let f = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
         guard f.count == 5, let pid = Int32(f[0]), let ppid = Int32(f[1]), let cpu = Double(f[2]), let rss = Double(f[3]) else { continue }
         let name = (String(f[4]) as NSString).lastPathComponent
-        procs[pid] = Proc(pid: pid, ppid: ppid, cpu: cpu, mem: footprint[pid] ?? rss * 1024, name: name, args: args[pid] ?? "")
+        procs[pid] = Proc(pid: pid, ppid: ppid, cpu: cpu, mem: footprint(pid) ?? rss * 1024, name: name, args: args[pid] ?? "")
     }
     return procs
 }
