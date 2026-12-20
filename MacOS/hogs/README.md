@@ -11,6 +11,10 @@ The menu bar shows `⚡︎<load>  ⇄<swap %>`. Click it for the list:
 
 It refreshes every 5 s. It cannot kill root/system processes (no admin rights) and says so.
 
+## Install
+
+Download `Hogs-0.1.pkg` from [Releases](https://github.com/LukaszRemkowicz/tools/releases/tag/hogs-v0.1), open it and install; the app goes to Applications. Signed and notarized by Apple. Universal (Apple silicon and Intel), macOS 13+.
+
 ## Build and run
 
 ```sh
@@ -19,6 +23,8 @@ open ~/Applications/Hogs.app
 ```
 
 Signs with "Developer ID Application" (hardened runtime) if that certificate is in the keychain, otherwise ad-hoc. Another certificate: `SIGN_ID="…" ./build.sh`. It needs no extra permissions.
+
+`NOTARY_PROFILE=<notarytool profile> ./build.sh` also notarizes and staples the app and leaves `~/Downloads/Hogs-VERSION.pkg` (Developer ID Installer, notarized) for GitHub Releases. The version is `VERSION` in `build.sh`.
 
 Terminal check without the UI:
 
