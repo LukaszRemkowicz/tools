@@ -3,6 +3,7 @@
 Personal utilities.
 
 - [`pixinsight/`](pixinsight/) – PixInsight helpers.
+- [`photoshop/`](photoshop/) – Photoshop script: save the open picture as a 2048 px JPG for social media, without banding in the sky.
 - [`MacOS/pathbar/`](MacOS/pathbar/) – always-visible path bar for macOS Open/Save dialogs.
 - [`MacOS/windowfollow/`](MacOS/windowfollow/) – new windows and panels (e.g. Photos' Info) that open on another display than their app move there, centered.
 - [`seestar/image_download/`](seestar/image_download/) – download Seestar photos through the Seestar app's remote connection, with resume.
