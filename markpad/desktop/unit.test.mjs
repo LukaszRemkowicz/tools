@@ -1,0 +1,180 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { decode, encode, atomicWrite } from './src/files.js';
+import { openSettings, DEFAULTS } from './src/settings.js';
+import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf } from './src/paths.js';
+import { searchFolder, find, SEARCH_LIMIT } from './src/search.js';
+import { statLabel, statValue } from './shell/stats.js';
+import { setEnglish } from './shell/i18n.js';
+import { menuTemplate } from './src/menu.js';
+
+const temp = () => fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'mp-unit-'));
+const put = (root, name, data) => {
+  const file = path.join(root, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data);
+  return file;
+};
+const posix = process.platform !== 'win32';
+
+test('read and write keep every byte', () => {
+  for (const s of ['\uFEFF# a\n', '\uFEFF\uFEFFa', 'a\r\nb\r\n', 'a\r\r\nb\r\n', 'a\nb  \n\n', 'a\r\nb\nc\rd', '', 'é \0 👩‍👩‍👧']) {
+    assert.deepEqual(encode(decode(Buffer.from(s))), Buffer.from(s), JSON.stringify(s));
+  }
+  const crlf = decode(Buffer.from('\uFEFFa\r\nb\r\n'));
+  assert.equal(crlf.text, 'a\nb\n');
+  assert.deepEqual(encode({ ...crlf, text: crlf.text + 'c\n' }), Buffer.from('\uFEFFa\r\nb\r\nc\r\n'));
+  for (const bytes of [[0x61, 0xFF], [0xC3], [0xED, 0xA0, 0x80]]) assert.throws(() => decode(Buffer.from(bytes)), /UTF-8/);
+});
+
+test('atomic write keeps the mode, writes through links, leaves no temp file', { skip: !posix }, () => {
+  const root = temp();
+  const file = put(root, 'a.md', 'old');
+  fs.chmodSync(file, 0o600);
+  fs.symlinkSync(file, path.join(root, 'link.md'));
+  atomicWrite(path.join(root, 'link.md'), Buffer.from('new'));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+  assert.ok(fs.lstatSync(path.join(root, 'link.md')).isSymbolicLink());
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  fs.symlinkSync(path.join(root, 'later.md'), path.join(root, 'dangling.md'));
+  atomicWrite(path.join(root, 'dangling.md'), Buffer.from('x'));
+  assert.equal(fs.readFileSync(path.join(root, 'later.md'), 'utf8'), 'x');
+  fs.chmodSync(file, 0o400);
+  if (process.getuid() !== 0) assert.throws(() => atomicWrite(file, Buffer.from('no')), { code: 'EACCES' });
+  assert.deepEqual(fs.readdirSync(root).filter((n) => n.endsWith('.tmp')), []);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('the scheme serves the bundle and images, nothing else', () => {
+  const root = temp();
+  const web = path.join(root, 'web'), shell = path.join(root, 'shell');
+  put(root, 'web/editor.js', 'x');
+  put(root, 'shell/app.js', 'x');
+  for (const name of ['secret.txt', 'secret.js', 'pic.png']) put(root, name, 'x');
+  const status = (url) => resolveRequest(url, { web, shell }).status;
+  const dir = markpadURL(root);
+  assert.equal(status('markpad://app/editor.js'), 200);
+  assert.equal(status('markpad://app/shell/app.js'), 200);
+  assert.equal(status(dir + 'pic.png'), 200);
+  assert.equal(status('markpad://app/../secret.js'), 404); // the URL itself drops the dots
+  assert.equal(status('markpad://app/%2e%2e%2fsecret.js'), 403);
+  assert.equal(status('markpad://app/shell/%2e%2e%2f%2e%2e%2fsecret.js'), 403);
+  assert.equal(status(dir + 'secret.txt'), 403);
+  assert.equal(status('markpad://file/etc/passwd'), 403);
+  assert.equal(status('markpad://other/x.png'), 403);
+  assert.equal(status(dir + 'missing.png'), 404);
+  if (posix) {
+    fs.symlinkSync(path.join(root, 'secret.txt'), path.join(root, 'trick.png'));
+    assert.equal(status(dir + 'trick.png'), 403);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('inserted images: relative or full, Windows drives with slashes', () => {
+  const { posix: p, win32: w } = path;
+  assert.equal(imageLink('/a/b/obraz (1).png', null, p), '![obraz (1)](/a/b/obraz%20%281%29.png)');
+  assert.equal(imageLink('/a/img/x.png', '/a/doc', p), '![x](../img/x.png)');
+  assert.equal(imageLink('/a/a:b.png', '/a', p), '![a:b](./a:b.png)');
+  assert.equal(imageLink('C:\\d\\img\\x.png', 'C:\\d\\doc', w), '![x](../img/x.png)');
+  assert.equal(imageLink('C:\\d\\x.png', null, w), '![x](/C:/d/x.png)');
+  assert.equal(imageLink('D:\\x.png', 'C:\\d', w), '![x](/D:/x.png)');
+  assert.equal(markpadURL('C:\\Moje pliki', w), 'markpad://file/C:/Moje%20pliki/');
+  assert.equal(shareOf('\\\\Srv\\Share\\a.md', w), '\\\\srv\\share');
+  assert.equal(shareOf('C:\\a.md', w), '');
+});
+
+test('followed links', () => {
+  const doc = path.resolve('/d/a.md');
+  assert.deepEqual(classifyLink('www.example.com', doc), { external: 'http://www.example.com' });
+  assert.deepEqual(classifyLink('a@b.pl', doc), { external: 'mailto:a@b.pl' });
+  assert.equal(classifyLink('javascript:alert(1)', doc), null);
+  assert.equal(classifyLink('smb://host/x', doc), null);
+  assert.deepEqual(classifyLink('b%20c.md#x', doc), { path: path.resolve('/d/b c.md') });
+  assert.equal(classifyLink('b.md', null), null);
+});
+
+test('the window stays on a screen', () => {
+  const areas = [{ x: 0, y: 0, width: 1920, height: 1040 }, { x: 1920, y: 0, width: 1280, height: 1000 }];
+  assert.deepEqual(clampBounds(null, areas), { x: 410, y: 145, width: 1100, height: 750 });
+  assert.deepEqual(clampBounds({ x: 2000, y: 10, width: 800, height: 600 }, areas), { x: 2000, y: 10, width: 800, height: 600 });
+  assert.deepEqual(clampBounds({ x: 9000, y: 9000, width: 3000, height: 600 }, areas), { x: 0, y: 440, width: 1920, height: 600 });
+});
+
+test('command line files', () => {
+  const root = temp();
+  const file = put(root, 'a.md', '');
+  assert.deepEqual(fileArgs(['--flag', '.', 'a.md', 'none.md'], root), [file]);
+  if (posix) assert.deepEqual(fileArgs([`file://${file}`], '/'), [file]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('settings survive a restart and a broken file', () => {
+  const root = temp();
+  const file = path.join(root, 'data', 'settings.json');
+  const first = openSettings(file);
+  assert.deepEqual(first.values, DEFAULTS);
+  first.set('textSize', 99);
+  first.set('lightTheme', 'night');
+  assert.equal(first.set('lightTheme', 'nope'), false);
+  assert.equal(first.set('english', 'yes'), false);
+  assert.equal(first.set('__proto__', {}), false);
+  const again = openSettings(file);
+  assert.equal(again.values.textSize, 28);
+  assert.equal(again.values.lightTheme, 'night');
+  fs.writeFileSync(file, '{ broken');
+  assert.deepEqual(openSettings(file).values, DEFAULTS);
+  fs.writeFileSync(file, 'null');
+  assert.deepEqual(openSettings(file).values, DEFAULTS);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('search folds case and Polish letters, skips what it should, stops at the limit', async () => {
+  const root = temp();
+  const text = '\uFEFFpierwszy\r\nŻółty liść i żółty kot\r\n';
+  put(root, 'a.md', text);
+  put(root, 'sub/żółty.markdown', 'nic');
+  for (const name of ['sub/b.txt', '.ukryte/c.md', 'node_modules/d.md', '.git/e.md']) put(root, name, text);
+  put(root, 'zly.md', Buffer.concat([Buffer.from('zolty'), Buffer.from([0xFF])]));
+  const hits = [];
+  assert.equal(await searchFolder(root, 'ZOLTY', { hidden: false, emit: (h) => hits.push(...h) }), false);
+  assert.deepEqual(hits.map((h) => [path.basename(h.path), h.line]), [['a.md', 2], ['żółty.markdown', null]]);
+  assert.equal(hits[0].text.slice(hits[0].match[0], hits[0].match[0] + hits[0].match[1]), 'Żółty');
+  assert.deepEqual(find('e', 'e\u0301x'), [0, 2]);
+  put(root, 'many.md', 'x\n'.repeat(600));
+  const many = [];
+  assert.equal(await searchFolder(root, 'x', { hidden: false, emit: (h) => many.push(...h) }), true);
+  assert.equal(many.length, SEARCH_LIMIT);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('counter wording', () => {
+  const c = (words) => ({ words, chars: 2, solid: 1, lines: 5 });
+  assert.equal(statLabel('words', c(1), null), '1 słowo');
+  assert.equal(statLabel('words', c(22), null), '22 słowa');
+  assert.equal(statLabel('words', c(12), null), '12 słów');
+  assert.equal(statLabel('words', c(384), c(12)), '12 z 384 słów');
+  assert.equal(statLabel('lines', c(1), null), '5 wierszy');
+  assert.equal(statValue('time', c(383)), '2 min');
+  setEnglish(true);
+  assert.equal(statLabel('solid', c(1), null), '1 character without spaces');
+  setEnglish(false);
+});
+
+test('menu: no AltGr shortcuts, none used twice', () => {
+  const seen = [];
+  const walk = (items) => items.forEach((i) => { if (i.accelerator) seen.push(i.accelerator); if (i.submenu) walk(i.submenu); });
+  walk(menuTemplate({ basename: path.basename }, DEFAULTS, 'github'));
+  assert.ok(seen.length > 30);
+  assert.equal(new Set(seen).size, seen.length);
+  assert.deepEqual(seen.filter((a) => /Ctrl.*Alt|Alt.*Ctrl/.test(a)), []);
+});
+
+// build.mjs patches the table widget against losing cells; a build that skipped them must not be packaged
+test('the built editor has the table patches', () => {
+  const dist = new URL('../web/dist/', import.meta.url);
+  const bundle = fs.readdirSync(dist).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(new URL(f, dist), 'utf8')).join('');
+  assert.ok(bundle.includes('Wstaw wiersz'), 'web/build.mjs did not apply its patches');
+});

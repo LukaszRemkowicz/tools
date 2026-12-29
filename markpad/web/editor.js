@@ -439,6 +439,7 @@ const MENU_KEYS = new Set(['Mod-/', 'Mod-i', 'Shift-Mod-l', 'Mod-Shift-l']);
 function start() {
   // WebKit on the Mac; the page around the editor on Windows and Linux
   const post = (message) => (window.webkit?.messageHandlers.markpad ?? window.parent.markpadHost)?.postMessage(message);
+  const mac = !!window.webkit; // Ctrl+click follows a link on Windows and Linux
   const mode = new Compartment(), extra = new Compartment();
   let modes = {};
   const base = document.head.appendChild(document.createElement('base'));
@@ -513,7 +514,7 @@ function start() {
         cut: (e, v) => emptySelection(e, v),
         drop: (e) => (e.dataTransfer?.files.length ? (e.preventDefault(), true) : false),
         mousedown: (e, v) => {
-          if (!e.metaKey || e.button !== 0) return false;
+          if (!(mac ? e.metaKey : e.ctrlKey) || e.button !== 0) return false;
           const pos = visiblePosAtCoords(v, { x: e.clientX, y: e.clientY });
           const href = e.target.closest?.('.cm-image-broken')?.dataset.href ?? (pos === null ? null : linkAt(v.state, pos));
           if (!href) return false;
@@ -536,7 +537,8 @@ function start() {
     const note = document.createElement('span'), address = document.createElement('span');
     note.className = 'cm-image-broken';
     note.dataset.href = href;
-    note.title = english ? '⌘-click opens the address' : '⌘+klik otwiera adres';
+    const click = mac ? '⌘' : 'Ctrl';
+    note.title = english ? `${click}-click opens the address` : `${click}+klik otwiera adres`;
     address.textContent = href;
     note.append(brokenImage(), address);
     target.replaceWith(note);

@@ -111,7 +111,7 @@ export const patches = {
   name: 'patches',
   setup(b) {
     b.onLoad({ filter: /table-widget\.js$/ }, async ({ path }) => {
-      const key = Object.keys(PATCHES).find((k) => path.endsWith(k));
+      const key = Object.keys(PATCHES).find((k) => path.replaceAll('\\', '/').endsWith(k));
       if (!key) return;
       let contents = await readFile(path, 'utf8');
       for (const [from, to] of PATCHES[key]) {
