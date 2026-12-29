@@ -73,21 +73,23 @@ export function resolveRequest(address, { web, shell, shares = [] }) {
   } catch { return { status: 404 }; }
 }
 
-/** Markdown destination for an image: relative to `folder` when both share a volume, else the full path. */
-export function imageLink(image, folder, p = path) {
+/** Markdown for an image, or for a link to a file: relative to `folder` when both share a volume, else the full path. */
+export function imageLink(image, folder, p = path, { picture = true, dot = false } = {}) {
   let target = p.normalize(image);
   const relative = folder && p.relative(folder, target);
   if (relative && !p.isAbsolute(relative)) target = relative;
+  else dot = false;
   let link = target.split(p.sep).join('/');
   // "//server/…" would read as an address of another host
   if (link.startsWith('//')) link = '/.' + link;
   // "C:/a.png" or "a:b.png" would read as a URL scheme
   if (/^[^/]*:/.test(link)) link = (p.isAbsolute(target) ? '/' : './') + link;
+  if (dot && !/^\.\.?\//.test(link)) link = './' + link;
   const name = p.basename(image, p.extname(image)).replace(/[[\]\\]/g, '');
   const encoded = link.split('/')
     .map((s) => encodeURIComponent(s).replace(/%(3A|40|26|3D|2B|24|2C|3B)/g, decodeURIComponent).replace(/\(/g, '%28').replace(/\)/g, '%29'))
     .join('/');
-  return `![${name}](${encoded})`;
+  return `${picture ? '!' : ''}[${name}](${encoded})`;
 }
 
 /** What a followed link means: an address for the system, a local path, or nothing. */

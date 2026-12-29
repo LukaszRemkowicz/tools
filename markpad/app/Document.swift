@@ -99,6 +99,11 @@ final class MarkdownDocument: NSDocument {
         }
     }
 
+    /// What a new document is called; one that has a file keeps its extension.
+    override func fileNameExtension(forType typeName: String, saveOperation: NSDocument.SaveOperationType) -> String? {
+        fileURL == nil ? Prefs.text("newExtension") : super.fileNameExtension(forType: typeName, saveOperation: saveOperation)
+    }
+
     override func makeWindowControllers() { addWindowController(EditorWindowController()) }
 
     override var fileURL: URL? {

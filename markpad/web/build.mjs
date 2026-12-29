@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { readFile, copyFile, rm } from 'node:fs/promises';
+import { readFile, copyFile, rm, writeFile } from 'node:fs/promises';
+import { DEFAULTS } from './options.js';
 import { fileURLToPath } from 'node:url';
 
 // Small fixes to the table widget. A pattern that no longer matches fails the build.
@@ -127,7 +128,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.chdir(fileURLToPath(new URL('.', import.meta.url)));
   await rm('dist', { recursive: true, force: true });
   await build({
-    entryPoints: ['editor.js', 'style.css'],
+    entryPoints: ['editor.js', 'style.css', 'settings.js', 'settings.css'],
     outdir: 'dist',
     bundle: true,
     splitting: true,
@@ -140,5 +141,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     legalComments: 'linked',
     logLevel: 'warning',
   });
-  await copyFile('index.html', 'dist/index.html');
+  for (const page of ['index.html', 'settings.html']) await copyFile(page, `dist/${page}`);
+  await copyFile('options.js', 'dist/options.mjs'); // for the program on Windows and Linux
+  await writeFile('dist/options.json', JSON.stringify(DEFAULTS)); // for the Mac, which cannot import them
 }

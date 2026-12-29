@@ -42,19 +42,9 @@
     <div class="buttons"><button type="button" value="no"></button><button type="button" value="yes"></button></div>
   </form>
 </dialog>
-<dialog id="settings">
-  <form method="dialog">
-    <div class="grid">
-      <label for="openLastFile"></label><select id="openLastFile" data-type="bool"><option value="false"></option><option value="true"></option></select>
-      <label for="lightTheme"></label><select id="lightTheme"></select>
-      <label for="darkTheme"></label><select id="darkTheme"></select>
-      <label for="textSize"></label><span><input id="textSize" type="number" min="12" max="28" step="1" data-type="number"> px</span>
-      <span></span><label><input id="autoPairs" type="checkbox"><span></span></label>
-      <label for="relativeImages"></label><select id="relativeImages" data-type="bool"><option value="false"></option><option value="true"></option></select>
-      <span></span><label><input id="revealExport" type="checkbox"><span></span></label>
-    </div>
-    <div class="buttons"><button value="yes">OK</button></div>
-  </form>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <header><b id="settingsTitle"></b><button id="settingsClose" class="icon"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
+  <iframe id="settingsPage"></iframe>
 </dialog>
 </body>
 </html>

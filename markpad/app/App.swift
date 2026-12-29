@@ -9,36 +9,39 @@ enum Prefs {
         get { get("darkTheme") as? String ?? "github" }
         set { set(newValue, "darkTheme") }
     }
+    private static var usesDark: Bool { systemIsDark() && flag("separateDark") }
     /// The theme for the mode macOS is in now.
     static var theme: String {
-        get { systemIsDark() ? darkTheme : lightTheme }
-        set { if systemIsDark() { darkTheme = newValue } else { lightTheme = newValue } }
+        get { usesDark ? darkTheme : lightTheme }
+        set { if usesDark { darkTheme = newValue } else { lightTheme = newValue } }
     }
-    static var openLastFile: Bool {
-        get { get("openLastFile") as? Bool ?? false }
-        set { set(newValue, "openLastFile") }
+    /// The options of the settings window and their defaults come from web/options.js (dist/options.json).
+    static let defaults = (try? Data(contentsOf: SchemeHandler.webRoot.appendingPathComponent("options.json")))
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    /// All of them as they are now, for the pages.
+    static var options: [String: Any] { defaults.merging(defaults.keys.compactMap { key in get(key).map { (key, $0) } }) { $1 } }
+    static func flag(_ key: String) -> Bool { (get(key) ?? defaults[key]) as? Bool ?? false }
+    static func text(_ key: String) -> String { (get(key) ?? defaults[key]) as? String ?? "" }
+    static func number(_ key: String) -> Double { (get(key) ?? defaults[key]) as? Double ?? 0 }
+    /// False when there is no such option or the value is of another kind.
+    static func store(_ key: String, _ value: Any) -> Bool {
+        guard let usual = defaults[key], CFGetTypeID(usual as CFTypeRef) == CFGetTypeID(value as CFTypeRef) else { return false }
+        set(value, key)
+        return true
     }
-    static let textSizes = 12...28
-    static var textSize: Int {
-        get { min(max(get("textSize") as? Int ?? 16, textSizes.lowerBound), textSizes.upperBound) }
-        set { set(newValue, "textSize") }
+    static func reset() { defaults.keys.forEach { set(nil, $0) } }
+
+    static var openLastFile: Bool { flag("openLastFile") }
+    static var textSize: Int { Int(number("textSize")) }
+    static var settingsSection: String {
+        get { get("settingsSection") as? String ?? "files" }
+        set { set(newValue, "settingsSection") }
     }
-    static var autoPairs: Bool {
-        get { get("autoPairs") as? Bool ?? true }
-        set { set(newValue, "autoPairs") }
+    static var exportFolder: String? {
+        get { get("lastExportFolder") as? String }
+        set { set(newValue, "lastExportFolder") }
     }
-    static var relativeImages: Bool {
-        get { get("relativeImages") as? Bool ?? false }
-        set { set(newValue, "relativeImages") }
-    }
-    static var revealExport: Bool {
-        get { get("revealExport") as? Bool ?? false }
-        set { set(newValue, "revealExport") }
-    }
-    static var zoom: Double {
-        get { get("zoom") as? Double ?? 1 }
-        set { set(newValue, "zoom") }
-    }
+    static var zoom: Double { number("zoom") }
     static var sidebarWidth: Double {
         get { get("sidebarWidth") as? Double ?? 270 }
         set { set(newValue, "sidebarWidth") }
@@ -47,30 +50,15 @@ enum Prefs {
         get { get("sidebarHidden") as? Bool ?? false }
         set { set(newValue, "sidebarHidden") }
     }
-    static var markdownOnly: Bool {
-        get { get("markdownOnly") as? Bool ?? true }
-        set { set(newValue, "markdownOnly") }
-    }
-    static var showHidden: Bool {
-        get { get("showHidden") as? Bool ?? false }
-        set { set(newValue, "showHidden") }
-    }
+    static var markdownOnly: Bool { flag("markdownOnly") }
+    static var showHidden: Bool { flag("showHidden") }
     static var stat: Stat {
         get { (get("stat") as? String).flatMap(Stat.init) ?? .words }
         set { set(newValue.rawValue, "stat") }
     }
-    static var wordCount: Bool {
-        get { get("wordCount") as? Bool ?? true }
-        set { set(newValue, "wordCount") }
-    }
-    static var focusMode: Bool {
-        get { get("focusMode") as? Bool ?? false }
-        set { set(newValue, "focusMode") }
-    }
-    static var typewriter: Bool {
-        get { get("typewriter") as? Bool ?? false }
-        set { set(newValue, "typewriter") }
-    }
+    static var wordCount: Bool { flag("wordCount") }
+    static var focusMode: Bool { flag("focusMode") }
+    static var typewriter: Bool { flag("typewriter") }
     /// The window as it was last left, and as it was before it filled the screen.
     static var windowFrame: String? {
         get { get("NSWindow Frame MarkpadWindow") as? String }
@@ -108,17 +96,21 @@ func L(_ polish: String, _ inEnglish: String) -> String { english ? inEnglish : 
 /// Read from the user defaults: NSApp.appearance, once set, hides the system's mode. The self test replaces it.
 var systemIsDark: () -> Bool = { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
 
-/// Used by the UI self test only, so its files stay out of "recent documents".
-final class SilentDocumentController: NSDocumentController {
-    override func noteNewRecentDocumentURL(_ url: URL) {}
+/// The self test's files stay out of "recent documents", and so does everything when the user wants no such list.
+final class DocumentController: NSDocumentController {
+    override func noteNewRecentDocumentURL(_ url: URL) {
+        if uiTestFile == nil && Prefs.flag("keepRecent") { super.noteNewRecentDocumentURL(url) }
+    }
 }
+
+var appDelegate: AppDelegate? { NSApp.delegate as? AppDelegate }
 
 var editorControllers: [EditorWindowController] {
     NSDocumentController.shared.documents.flatMap { $0.windowControllers }.compactMap { $0 as? EditorWindowController }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
-    lazy var settings = SettingsWindowController()
+    let settings = SettingsWindowController()
     lazy var about = AboutWindowController()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -136,8 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             NSDocumentController.shared.documents.forEach { ($0 as? MarkdownDocument)?.checkDisk() }
         }
         // the self test must not take the keyboard away from whatever is in use
-        if let file = uiTestFile { args.contains("--repairs") || args.contains("--child") ? runRepairTest(file) : args.contains("--themes") ? runThemeTest(file) : runUITest(file) } else { NSApp.activate(ignoringOtherApps: true) }
+        if let file = uiTestFile { args.contains("--repairs") || args.contains("--child") ? runRepairTest(file) : args.contains("--themes") ? runThemeTest(file) : args.contains("--options") ? runOptionTest(file) : runUITest(file) } else { NSApp.activate(ignoringOtherApps: true) }
     }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { uiTestFile == nil && Prefs.flag("quitLast") }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { uiTestFile == nil }
 
@@ -181,8 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         english = on
         Prefs.setLanguage(on ? "en" : "pl")
         renameMenu()
-        settings.close()
-        settings = SettingsWindowController()
+        settings.refresh()
         let aboutShown = about.window?.isVisible == true
         about.close()
         about = AboutWindowController()
@@ -210,25 +203,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc func showSettings(_ sender: Any?) { settings.showWindow(sender) }
 
-    @objc func toggleHidden(_ sender: Any?) {
-        Prefs.showHidden.toggle()
-        editorControllers.forEach { $0.sidebar.applyHidden() }
+    /// An option from the settings window, a menu or the tree: kept, then applied to everything that is open.
+    func set(_ key: String, _ value: Any) {
+        guard Prefs.store(key, value) else { return }
+        apply(key)
+        settings.refresh()
     }
 
-    @objc func toggleWordCount(_ sender: Any?) {
-        Prefs.wordCount.toggle()
-        editorControllers.forEach { $0.applyWordCount() }
+    func resetOptions() {
+        Prefs.reset()
+        // each of these stands for its whole group
+        ["lightTheme", "zoom", "showHidden", "foldOutline", "wordCount", "focusMode", "textSize"].forEach(apply)
+        settings.refresh()
     }
 
-    @objc func toggleFocusMode(_ sender: Any?) {
-        Prefs.focusMode.toggle()
-        editorControllers.forEach { $0.applyModes() }
+    private func apply(_ key: String) {
+        switch key {
+        case "lightTheme", "darkTheme", "separateDark": applyTheme()
+        case "zoom": editorControllers.forEach { $0.web.pageZoom = Prefs.zoom }
+        case "markdownOnly", "showHidden": editorControllers.forEach { $0.sidebar.applyFilter() }
+        case "foldOutline": editorControllers.forEach { $0.sidebar.arrangeOutline() }
+        case "wordCount", "readingSpeed": editorControllers.forEach { $0.arrangeCounter() }
+        case "focusMode", "typewriter": editorControllers.forEach { $0.applyModes() }
+        case "keepRecent": if !Prefs.flag(key) { NSDocumentController.shared.clearRecentDocuments(nil) }
+        default: editorControllers.forEach { $0.applyOptions() }
+        }
     }
 
-    @objc func toggleTypewriter(_ sender: Any?) {
-        Prefs.typewriter.toggle()
-        editorControllers.forEach { $0.applyModes() }
-    }
+    @objc func toggleHidden(_ sender: Any?) { set("showHidden", !Prefs.showHidden) }
+    @objc func toggleWordCount(_ sender: Any?) { set("wordCount", !Prefs.wordCount) }
+    @objc func toggleFocusMode(_ sender: Any?) { set("focusMode", !Prefs.focusMode) }
+    @objc func toggleTypewriter(_ sender: Any?) { set("typewriter", !Prefs.typewriter) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHidden(_:)) { item.state = Prefs.showHidden ? .on : .off }

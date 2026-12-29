@@ -36,6 +36,26 @@ export function realTarget(file) {
   return target;
 }
 
+/** The image where the settings want it: a copy beside the document, never over another file, or the original. */
+export function placeImage(image, document, how) {
+  const home = path.dirname(document);
+  const folder = { folder: home, assets: path.join(home, 'assets'), named: path.join(home, `${path.parse(document).name}.assets`) }[how];
+  if (!folder) return image;
+  fs.mkdirSync(folder, { recursive: true });
+  const { name, ext } = path.parse(image);
+  for (let n = 1; ; n++) {
+    const copy = path.join(folder, `${name}${n > 1 ? ` ${n}` : ''}${ext}`);
+    try {
+      fs.copyFileSync(image, copy, fs.constants.COPYFILE_EXCL);
+      return copy;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const there = fs.statSync(copy);
+      if (there.isFile() && there.size === fs.statSync(image).size && fs.readFileSync(copy).equals(fs.readFileSync(image))) return copy;
+    }
+  }
+}
+
 export function atomicWrite(file, data) {
   const target = realTarget(file);
   let mode;

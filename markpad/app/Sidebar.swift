@@ -196,21 +196,15 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         return owner?.markdown?.fileURL?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
     }
 
-    @objc private func filterChanged() {
-        Prefs.markdownOnly = only.state == .on
-        top.forEach { $0.filter() }
-        reload()
-    }
+    @objc private func filterChanged() { appDelegate?.set("markdownOnly", only.state == .on) }
+    @objc private func hiddenClicked() { appDelegate?.set("showHidden", hidden.state == .on) }
 
-    @objc private func hiddenClicked() {
-        Prefs.showHidden = hidden.state == .on
-        editorControllers.forEach { $0.sidebar.applyHidden() }
-    }
-
-    /// Re-reads the expanded folders after the "hidden files" setting changed.
-    func applyHidden() {
+    /// Re-reads the expanded folders after a change of what the tree shows.
+    func applyFilter() {
         guard isViewLoaded else { return }
         hidden.state = Prefs.showHidden ? .on : .off
+        only.state = Prefs.markdownOnly ? .on : .off
+        top.forEach { $0.filter() }
         refresh()
         if let url = owner?.markdown?.fileURL { reveal(url) }
     }
@@ -287,7 +281,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as! Node).isDir }
 
-    private func cell(_ text: String, icon: NSImage?) -> NSTableCellView {
+    private func cell(_ text: String, icon: NSImage?, indent: CGFloat = 0) -> NSTableCellView {
         let cell = NSTableCellView()
         let label = NSTextField(labelWithString: text)
         label.textColor = foreground
@@ -310,7 +304,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
             leading = image.trailingAnchor
         }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leading, constant: 5),
+            label.leadingAnchor.constraint(equalTo: leading, constant: 5 + indent),
             label.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
@@ -348,21 +342,57 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     func setOutline(_ items: [[String: Any]]) {
         headings = items.map { ($0["level"] as? Int ?? 1, $0["text"] as? String ?? "", $0["line"] as? Int ?? 1) }
+        arrangeOutline()
+    }
+
+    /// Headings with something under them that the user folded, by level and text: line numbers change while typing.
+    private var folded: Set<String> = []
+    private var rows: [Int] = []
+
+    /// Leaves out what is under a folded heading.
+    func arrangeOutline() {
+        rows = []
+        var above: Int?
+        for (index, heading) in headings.enumerated() {
+            if let above, heading.level > above { continue }
+            above = Prefs.flag("foldOutline") && folded.contains("\(heading.level) \(heading.text)") ? heading.level : nil
+            rows.append(index)
+        }
         contents.reloadData()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { headings.count }
+    @objc private func fold(_ sender: NSButton) {
+        guard headings.indices.contains(sender.tag) else { return }
+        folded.formSymmetricDifference(["\(headings[sender.tag].level) \(headings[sender.tag].text)"])
+        arrangeOutline()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let heading = headings[row]
+        let index = rows[row], heading = headings[index]
+        if Prefs.flag("foldOutline") {
+            let indent = CGFloat(heading.level - 1) * 14
+            let view = cell(heading.text, icon: nil, indent: indent + 16)
+            guard index + 1 < headings.count, headings[index + 1].level > heading.level else { return view }
+            let shut = folded.contains("\(heading.level) \(heading.text)")
+            let button = NSButton(image: NSImage(systemSymbolName: shut ? "chevron.right" : "chevron.down", accessibilityDescription: nil)!, target: self, action: #selector(fold(_:)))
+            button.isBordered = false
+            button.tag = index
+            button.contentTintColor = foreground
+            button.frame = NSRect(x: indent + 2, y: 2, width: 18, height: 18)
+            button.setAccessibilityLabel(shut ? L("Rozwiń", "Expand") : L("Zwiń", "Collapse"))
+            view.addSubview(button)
+            return view
+        }
         return cell(String(repeating: "    ", count: heading.level - 1) + heading.text, icon: nil)
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { RowView() }
 
     @objc private func headingClicked() {
-        guard headings.indices.contains(contents.clickedRow) else { return }
-        owner?.js("window.markpad.gotoLine(n)", ["n": headings[contents.clickedRow].line])
+        guard rows.indices.contains(contents.clickedRow) else { return }
+        owner?.js("window.markpad.gotoLine(n)", ["n": headings[rows[contents.clickedRow]].line])
     }
 
     // MARK: context menu
@@ -408,7 +438,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     @objc private func newFile(_ sender: NSMenuItem) {
         guard var name = askName(L("Nowy plik", "New file")) else { return }
-        if !isMarkdown(URL(fileURLWithPath: name)) { name += ".md" }
+        if !isMarkdown(URL(fileURLWithPath: name)) { name += "." + Prefs.text("newExtension") }
         let url = folder(of: sender).appendingPathComponent(name)
         do {
             try Data().write(to: url, options: .withoutOverwriting)

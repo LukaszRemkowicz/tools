@@ -82,7 +82,8 @@ enum Stat: String, CaseIterable {
 
     func value(_ c: Counts) -> String {
         guard self == .time else { return String(number(c)) }
-        return c.words < 382 ? "< 1 min" : "\((c.words + 381) / 382) min"
+        let speed = max(1, Int(Prefs.number("readingSpeed")))
+        return c.words < speed ? "< 1 min" : "\((c.words + speed - 1) / speed) min"
     }
 
     /// What the strip shows: "22 słowa", or "12 z 384 słów" with a selection.

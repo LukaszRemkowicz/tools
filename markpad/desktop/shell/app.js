@@ -1,7 +1,7 @@
 // The window around the editor: strip, sidebar, and the bridge between the editor's page and the main process.
 import { L, setEnglish, english } from './i18n.js';
-import { THEMES, themeOf } from './themes.js';
-import { statLabel } from './stats.js';
+import { themeOf } from './themes.js';
+import { statLabel, setReadingSpeed } from './stats.js';
 
 const api = window.api;
 const $ = (id) => document.getElementById(id);
@@ -25,6 +25,8 @@ window.markpadHost = {
     const { type, id } = message;
     if (type === 'ready') { applied = {}; api.ready(); return; }
     if (type === 'link') { api.link(String(message.href)); return; }
+    if (type === 'copy') { api.copy(String(message.text), String(message.html)); return; }
+    if (type === 'zoom') { api.zoom(message.step); return; }
     // a late message from the previous document must never land in this one
     if (id !== docId) return;
     if (type === 'change') api.change(id, message.text);
@@ -48,7 +50,7 @@ window.shell = {
 function applyEditor() {
   const markpad = page();
   if (!markpad || !ui) return;
-  const options = { size: ui.textSize, pairs: ui.autoPairs, english: ui.english };
+  const options = { ...ui.options, english: ui.english };
   const modes = { focus: ui.focusMode, typewriter: ui.typewriter };
   // only what changed: a theme renders the diagrams again
   if (applied.theme !== ui.theme) markpad.setTheme(ui.theme);
@@ -96,6 +98,7 @@ function applyUI(next) {
   const first = !ui, before = ui;
   ui = next;
   setEnglish(ui.english);
+  setReadingSpeed(ui.readingSpeed);
   document.documentElement.lang = english ? 'en' : 'pl';
   const theme = themeOf(ui.theme);
   const style = document.documentElement.style;
@@ -103,7 +106,8 @@ function applyUI(next) {
   style.setProperty('--bg', theme.background);
   document.documentElement.classList.toggle('dark', theme.dark);
   // the zoom is the editor's, as on the Mac: the strip and the sidebar keep their size
-  for (const id of ['sidebar', 'strip', 'big']) $(id).style.zoom = 1 / ui.zoom;
+  for (const id of ['sidebar', 'strip', 'big', 'settingsPage']) $(id).style.zoom = 1 / ui.zoom;
+  style.setProperty('--unzoom', 1 / ui.zoom);
   if (first) {
     sidebarHidden = ui.sidebarHidden;
     $('sidebar').style.width = `${ui.sidebarWidth}px`;
@@ -116,7 +120,9 @@ function applyUI(next) {
   if (first) roots();
   else if (before.showHidden !== ui.showHidden) refreshTree().then(() => docPath && reveal(docPath));
   else if (before.markdownOnly !== ui.markdownOnly) drawTree();
+  if (!first && (before.foldOutline !== ui.foldOutline || before.english !== ui.english)) showOutline();
   applyEditor();
+  showOptions();
   showCounter();
   showToggles();
 }
@@ -138,7 +144,8 @@ function labels() {
   $('query').placeholder = L('Szukaj i naciśnij Enter', 'Search, then press Enter');
   nameScope();
   showStatus();
-  settingsLabels();
+  $('settingsTitle').textContent = $('settingsPage').title = L('Ustawienia', 'Settings');
+  name('settingsClose', L('Zamknij', 'Close'));
 }
 
 // ---- tree ----
@@ -260,10 +267,33 @@ for (const key of ['markdownOnly', 'showHidden']) $(key).addEventListener('chang
 
 // ---- outline ----
 
-function showOutline(items) {
-  $('outline').replaceChildren(...items.map((h) => el('div', {
-    className: 'row', textContent: '    '.repeat(h.level - 1) + h.text, onclick: () => { frame.focus(); page().gotoLine(h.line); },
-  })));
+let headings = [];
+const folded = new Set(); // by level and text: line numbers change while typing
+
+function showOutline(items = headings) {
+  headings = items;
+  const rows = [];
+  let above = 7; // the level of the folded heading we are under
+  items.forEach((h, i) => {
+    if (h.level > above) return;
+    const id = `${h.level} ${h.text}`, shut = ui.foldOutline && folded.has(id);
+    above = shut ? h.level : 7;
+    const row = el('div', { className: 'row', onclick: () => { frame.focus(); page().gotoLine(h.line); } });
+    if (!ui.foldOutline) row.textContent = '    '.repeat(h.level - 1) + h.text;
+    else {
+      const parent = items[i + 1]?.level > h.level;
+      row.style.paddingLeft = `${(h.level - 1) * 14 + (parent ? 4 : 24)}px`;
+      if (parent) {
+        row.append(el('button', {
+          className: 'fold', ariaExpanded: String(!shut), ariaLabel: shut ? L('Rozwiń', 'Expand') : L('Zwiń', 'Collapse'),
+          onclick: (e) => { e.stopPropagation(); if (!folded.delete(id)) folded.add(id); showOutline(); },
+        }, icon('M6 4l4 4-4 4')));
+      }
+      row.append(h.text);
+    }
+    rows.push(row);
+  });
+  $('outline').replaceChildren(...rows);
 }
 
 // ---- search ----
@@ -343,32 +373,26 @@ function ask(kind, folder) {
   input.focus();
 }
 
-for (const id of ['lightTheme', 'darkTheme']) $(id).append(...THEMES.map((t) => el('option', { value: t.id, textContent: t.title })));
+// the settings page is the one of the Mac: web/settings.html
+let pandoc = '';
+window.settingsBridge = {
+  postMessage({ type, key, value, name }) {
+    if (type === 'ready') showOptions();
+    else if (type === 'set') api.set(key, value);
+    else if (type === 'action') api.action(name);
+    else if (type === 'close') $('settings').close();
+  },
+};
+const showOptions = () => $('settingsPage').contentWindow?.markpadSettings?.show({ values: { ...ui.options }, english: ui.english, platform: 'desktop', pandoc });
 
-function settingsLabels() {
-  const label = (id, text) => { document.querySelector(`#settings label[for="${id}"]`).textContent = text; };
-  const options = (id, ...texts) => texts.forEach((text, i) => { $(id).options[i].textContent = text; });
-  label('openLastFile', L('Po uruchomieniu', 'On launch'));
-  options('openLastFile', L('Nowy dokument', 'New document'), L('Ostatni plik', 'Last file'));
-  label('lightTheme', L('Motyw w trybie jasnym', 'Theme in light mode'));
-  label('darkTheme', L('Motyw w trybie ciemnym', 'Theme in dark mode'));
-  label('textSize', L('Rozmiar tekstu', 'Text size'));
-  $('autoPairs').nextElementSibling.textContent = L('Domykaj nawiasy i cudzysłowy', 'Close brackets and quotes');
-  label('relativeImages', L('Ścieżka wstawianych obrazów', 'Path of inserted images'));
-  options('relativeImages', L('Pełna', 'Full'), L('Względna do dokumentu', 'Relative to the document'));
-  $('revealExport').nextElementSibling.textContent = L('Po eksporcie pokaż plik w folderze', 'Show exported files in their folder');
-  for (const control of document.querySelectorAll('#settings select, #settings input')) {
-    if (control.type === 'checkbox') control.checked = ui[control.id];
-    else control.value = String(ui[control.id]);
-  }
+function openSettings() {
+  if (document.querySelector('dialog[open]')) return;
+  $('settings').showModal();
+  if ($('settingsPage').src) showOptions();
+  else $('settingsPage').src = 'markpad://app/settings.html';
+  $('settingsPage').focus();
 }
-
-$('settings').addEventListener('change', ({ target }) => {
-  const value = target.type === 'checkbox' ? target.checked
-    : target.dataset.type === 'bool' ? target.value === 'true'
-      : target.dataset.type === 'number' ? Number(target.value) : target.value;
-  api.set(target.id, value);
-});
+$('settingsClose').onclick = () => $('settings').close();
 
 // ---- messages from the main process ----
 
@@ -402,7 +426,7 @@ api.onMessage((m) => {
   else if (m.type === 'files') showTab(0);
   else if (m.type === 'outline') showTab(1);
   else if (m.type === 'search') showTab(2);
-  else if (m.type === 'settings') { if (!document.querySelector('dialog[open]')) { settingsLabels(); $('settings').showModal(); } }
+  else if (m.type === 'settings') { pandoc = m.pandoc; openSettings(); }
   else if (m.type === 'ask') ask(m.kind, m.folder);
   else if (m.type === 'refresh') { if (ui) refreshTree(); }
   else if (m.type === 'expand') { showTab(0); reveal(m.path, true); }

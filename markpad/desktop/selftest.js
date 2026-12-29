@@ -3,7 +3,7 @@ import { Menu, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { openSettings } from './src/settings.js';
+import { openSettings, OPTIONS } from './src/settings.js';
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 async function until(test, what, ms = 8000) {
@@ -66,6 +66,146 @@ function silence(context) {
 function finish(context, code) {
   try { fs.rmSync(context.home, { recursive: true, force: true }); } catch { /* Windows keeps the profile locked */ }
   context.app.exit(code);
+}
+
+const PAGE = "document.getElementById('settingsPage').contentDocument";
+/** Uses a control of the settings page the way a person does and returns what it shows then. */
+async function option(d, key, value = null) {
+  const shown = await js(d, `(() => {
+    const page = ${PAGE}, value = ${JSON.stringify(value)}, find = () => page.getElementById(${JSON.stringify(key)});
+    for (const tab of [...page.querySelectorAll('nav button')].map((b) => b.id)) {
+      page.getElementById(tab).click();
+      const control = find();
+      if (!control) continue;
+      if (value !== null) {
+        if (control.type === 'checkbox') { if (control.checked !== value) control.click(); }
+        else {
+          if (control.tagName === 'SELECT') control.selectedIndex = value; else control.value = value;
+          control.dispatchEvent(new page.defaultView.Event('change'));
+        }
+      }
+      const now = find();
+      return now.type === 'checkbox' ? String(now.checked) : now.tagName === 'SELECT' ? now.selectedOptions[0].textContent : now.value;
+    }
+    return 'missing';
+  })()`);
+  await sleep(120);
+  return shown;
+}
+
+/** The options the program itself carries out; the editor's own are checked in web/test.mjs and on the Mac. */
+async function everyOption(context, d, seen, check) {
+  const { ui, settings, actions, openPath, drop, exportTo, home, documentCommand } = context;
+  const missing = [];
+  for (const key of Object.keys(settings.options())) if (await option(d, key) === 'missing' && key !== 'quitLast') missing.push(key);
+  check(!missing.length, `every option has a control ${missing}`);
+  check(await option(d, 'quitLast') === 'missing' && await option(d, 'clearRecent') !== 'missing', 'options of the Mac are not shown');
+  const program = path.join(home, 'pandoc.exe'), kept = { openDialog: ui.openDialog, saveDialog: ui.saveDialog, copy: ui.copy };
+  fs.writeFileSync(program, '');
+  await js(d, `void window.api.set('pandocPath', ${JSON.stringify(program)})`);
+  await sleep(100);
+  check(settings.values.pandocPath === '', 'a page cannot choose a program to run');
+  ui.openDialog = async () => [program];
+  await js(d, "void window.api.action('choosePandoc')");
+  check(await until(() => js(d, `(${PAGE}.getElementById('tab-export').click(), ${PAGE}.querySelector('.path').textContent === ${JSON.stringify(program)})`), 'pandoc'), 'the person can');
+
+  const dir = path.join(home, 'opcje'), doc = path.join(dir, 'opcje.md');
+  fs.mkdirSync(path.join(dir, 'img', 'pod'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'img', 'a.png'), makePng(4, 4));
+  fs.writeFileSync(path.join(dir, 'inny.md'), 'x');
+  const text = '# A\n\n==ważne== H~2~O\n\n## B\n\n### C\n\nkoniec\n\n';
+  fs.writeFileSync(doc, text);
+  seen.answers = [1];
+  await openPath(doc, { from: d });
+  await loaded(d);
+  const count = (selector) => inEditor(d, `w.document.querySelectorAll('${selector}').length`);
+  check(await count('.cm-highlight') === 0, 'extra syntax is off');
+  await option(d, 'highlight', true);
+  check(await until(() => count('.cm-highlight'), 'highlight') === 1, 'extra syntax reaches the editor at once');
+  await option(d, 'toolbar', true);
+  check(await until(() => count('#toolbar button'), 'toolbar') > 10, 'formatting buttons');
+  await option(d, 'toolbar', false);
+
+  const copied = [];
+  ui.copy = (data) => copied.push(data);
+  await inEditor(d, 'void m.view.dispatch({ selection: { anchor: 5, head: 14 } })');
+  await option(d, 'copyMarkdown', false);
+  await inEditor(d, "void m.view.contentDOM.dispatchEvent(new w.ClipboardEvent('copy', { clipboardData: new w.DataTransfer(), bubbles: true, cancelable: true }))");
+  await until(() => copied.length, 'copy');
+  check(copied[0].text === 'ważne' && copied[0].html.includes('<mark>ważne</mark>'), 'a formatted copy reaches the clipboard');
+
+  await js(d, "document.querySelector('[data-tab=\"1\"]').click()");
+  await option(d, 'foldOutline', true);
+  const rows = () => js(d, "document.querySelectorAll('#outline .row').length"), fold = () => js(d, "document.querySelector('#outline .fold').click()");
+  const counts = [await rows()];
+  await fold();
+  counts.push(await rows());
+  await fold();
+  counts.push(await rows());
+  check(counts.join() === '3,1,3', `the outline folds ${counts}`);
+  await js(d, "document.querySelector('[data-tab=\"0\"]').click()");
+
+  const dropped = async (name) => {
+    await inEditor(d, 'void m.view.dispatch({ selection: { anchor: m.view.state.doc.length } })');
+    await drop(d, [path.join(dir, ...name.split('/'))]);
+    await until(async () => (await inEditor(d, 'm.getText()')) !== text, `drop ${name}`);
+    const added = (await inEditor(d, 'm.getText()')).slice(text.length);
+    await inEditor(d, "void m.cmd('undo')");
+    return added;
+  };
+  const links = [];
+  await option(d, 'relativeImages', true);
+  await option(d, 'dotSlash', true);
+  links.push(await dropped('img/a.png'));
+  await option(d, 'imageCopy', 2);
+  links.push(await dropped('img/a.png'));
+  await option(d, 'dropMarkdown', 1);
+  await option(d, 'dropFolder', 1);
+  links.push(await dropped('inny.md'), await dropped('img/pod'));
+  check(links.join(' ') === '![a](./img/a.png) ![a](./assets/a.png) [inny](./inny.md) [pod](./img/pod)' && fs.existsSync(path.join(dir, 'assets', 'a.png')), `dropped files ${links.join(' ')}`);
+
+  const out = path.join(home, 'gdzie'), asked = [];
+  fs.mkdirSync(out, { recursive: true });
+  ui.saveDialog = async (_win, options) => { asked.push(path.dirname(options.defaultPath)); return path.join(out, `e${asked.length}.html`); };
+  await option(d, 'lightTheme', 4);
+  await option(d, 'exportTheme', 1);
+  await exportTo('html', d);
+  await option(d, 'exportFolder', 1);
+  await exportTo('html', d);
+  check(asked.join() === [dir, out].join(), `the export folder is remembered ${asked}`);
+  const html = fs.readFileSync(path.join(out, 'e1.html'), 'utf8');
+  check(html.includes('Vollkorn') && html.includes('data:font/woff2;base64,') && html.includes('<mark>'), 'an export can look like the editor');
+  let suggested = '';
+  ui.saveDialog = async (_win, options) => { suggested = path.basename(options.defaultPath); return null; };
+  await option(d, 'newExtension', 1);
+  const blank = actions.newDocument();
+  await loaded(blank);
+  await documentCommand('save', blank);
+  check(suggested.endsWith('.markdown'), `a new document gets the chosen extension: ${suggested}`);
+  await context.closeDocument(blank);
+  Object.assign(ui, kept);
+
+  seen.dark = true;
+  await option(d, 'separateDark', false);
+  check(await until(() => inEditor(d, "w.document.documentElement.dataset.theme === 'whitey'"), 'one theme'), 'one theme for both modes');
+  seen.dark = false;
+  const recent = [...settings.values.recent];
+  await option(d, 'keepRecent', false);
+  await openPath(path.join(dir, 'inny.md'), { from: d });
+  await loaded(d);
+  check(recent.length > 0 && settings.values.recent.length === 0, 'recent files can be left alone');
+  await option(d, 'wheelZoom', true);
+  await inEditor(d, "void w.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -60, ctrlKey: true, cancelable: true }))");
+  check(await until(() => Math.abs(settings.values.zoom - 1.1) < 0.001, 'wheel'), 'the wheel zooms');
+  seen.answers = [0];
+  await js(d, "void window.api.action('reset')");
+  await until(() => settings.values.wheelZoom === false, 'reset');
+  await sleep(200);
+  check(Object.entries(settings.options()).every(([key, value]) => value === OPTIONS.DEFAULTS[key]) && await option(d, 'bullet') === '-'
+    && await option(d, 'imageCopy') === 'Zostaw tam, gdzie jest', 'everything goes back to the defaults');
+  await js(d, `void ${PAGE}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))`);
+  check(await until(() => js(d, "!document.getElementById('settings').open"), 'closed'), 'Escape closes the settings');
+  settings.set('recent', recent);
 }
 
 export async function selftest(context) {
@@ -242,11 +382,12 @@ export async function selftest(context) {
     actions.setTheme('github');
 
     step('settings, zoom, new file');
-    actions.shell({ type: 'settings' }, d.win);
-    await until(() => js(d, "document.getElementById('settings').open"), 'settings dialog');
-    await js(d, "(() => { const s = document.getElementById('textSize'); s.value = '20'; s.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('settings').close(); })()");
+    actions.settings(d.win);
+    await until(() => js(d, `document.getElementById('settings').open && !!${PAGE}.querySelector('nav button')`), 'settings dialog');
+    check(await option(d, 'textSize', 20) === '20', 'the settings page takes a value');
     check(await until(() => inEditor(d, "w.getComputedStyle(w.document.querySelector('.cm-scroller')).fontSize === '20px'"), 'size'), 'settings dialog changes the text size');
     set('textSize', 16);
+    await everyOption(context, d, seen, check);
     set('zoom', 1.5);
     check(d.win.webContents.getZoomFactor() === 1.5 && await until(() => js(d, "document.getElementById('strip').style.zoom !== '1'"), 'zoom'), 'zoom');
     set('zoom', 1);
@@ -484,8 +625,8 @@ export async function selftest(context) {
     const L_recent = () => Menu.getApplicationMenu().items[1].submenu.items[2].label;
     const words = async () => {
       const shell = await js(d, `[...['plus', 'appearance', 'sidebarButton', 'outlineButton', 'language', 'counter'].map((id) => document.getElementById(id).title),
-        ...[...document.querySelectorAll('#counter span, #tabs button, #filters span, #settings label, #settings option, #status, #scope, #big')].map((e) => e.textContent).filter((t) => t && !/^(GitHub|Gothic|Newsprint|Pixyll|Whitey|Night)$/.test(t)),
-        document.getElementById('query').placeholder, document.getElementById('query').ariaLabel, document.documentElement.lang]`);
+        ...[...document.querySelectorAll('#counter span, #tabs button, #filters span, #settingsTitle, #status, #scope, #big')].map((e) => e.textContent).filter((t) => t && !/^(GitHub|Gothic|Newsprint|Pixyll|Whitey|Night)$/.test(t)),
+        document.getElementById('query').placeholder, document.getElementById('settingsClose').title, ${PAGE}.getElementById('tab-files').textContent, ${PAGE}.title, document.getElementById('query').ariaLabel, document.documentElement.lang]`);
       const editor = await inEditor(d, `(() => {
         w.document.querySelector('.cm-atomic-table td').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         const note = w.document.querySelector('.cm-image-broken');

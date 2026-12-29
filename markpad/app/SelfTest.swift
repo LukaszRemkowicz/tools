@@ -114,6 +114,32 @@ func until(_ condition: () -> Bool) async -> Bool {
     return false
 }
 
+/// Uses a control of the settings window the way a person does, and says what it shows then; "missing" when there is none.
+@MainActor
+@discardableResult
+func useSetting(_ key: String, _ value: Any? = nil) async -> String {
+    guard let settings = appDelegate?.settings, let page = settings.web, await until({ settings.ready }) else { return "no window" }
+    let shown = try? await page.callAsyncJavaScript("""
+        for (const tab of [...document.querySelectorAll('nav button')].map((b) => b.id)) {
+            document.getElementById(tab).click();
+            const control = document.getElementById(key);
+            if (!control) continue;
+            if (value !== null) {
+                if (control.type === 'checkbox') { if (control.checked !== value) control.click(); }
+                else {
+                    if (control.tagName === 'SELECT') control.selectedIndex = value; else control.value = value;
+                    control.dispatchEvent(new Event('change'));
+                }
+            }
+            const now = document.getElementById(key);
+            return now.type === 'checkbox' ? String(now.checked) : now.tagName === 'SELECT' ? now.selectedOptions[0].textContent : now.value;
+        }
+        return 'missing';
+        """, arguments: ["key": key, "value": value ?? NSNull()], contentWorld: .page) as? String
+    await wait(0.2)
+    return shown ?? "failed"
+}
+
 @MainActor
 func js(_ controller: EditorWindowController, _ body: String) async -> Any? {
     await withCheckedContinuation { done in controller.js(body) { done.resume(returning: $0) } }
@@ -453,7 +479,7 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
 
     // the window
     check(!Prefs.openLastFile && Prefs.lightTheme == "github" && Prefs.darkTheme == "github" && Prefs.textSize == 16
-          && Prefs.autoPairs && !Prefs.relativeImages && !Prefs.revealExport, "defaults of the six options")
+          && Prefs.flag("autoPairs") && !Prefs.flag("relativeImages") && !Prefs.flag("revealExport"), "defaults")
     let menuItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.title == "Ustawienia…" }
     check(menuItem?.keyEquivalent == "," && menuItem?.keyEquivalentModifierMask == .command, "Cmd+, menu item")
     app.showSettings(nil)
@@ -462,28 +488,12 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     app.showSettings(nil)
     check(NSApp.windows.filter { $0.title == "Ustawienia" }.count == 1 && !window.styleMask.contains(.resizable) && window.isVisible,
           "one settings window, not resizable")
-    check(settings.launch.titleOfSelectedItem == "Nowy dokument" && settings.light.titleOfSelectedItem == "GitHub"
-          && settings.dark.titleOfSelectedItem == "GitHub" && settings.sizeLabel.stringValue == "16 px" && settings.pairs.state == .on
-          && settings.images.titleOfSelectedItem == "Pełna" && settings.reveal.state == .off, "controls show the defaults")
-    check([settings.launch, settings.light, settings.dark, settings.size, settings.images].allSatisfy { ($0.accessibilityLabel() ?? "") != "" },
-          "controls have accessibility labels")
-    func choose(_ popup: NSPopUpButton, _ index: Int) {
-        popup.selectItem(at: index)
-        popup.sendAction(popup.action, to: popup.target)
-    }
-    func resize(_ points: Int) {
-        settings.size.integerValue = points
-        settings.size.sendAction(settings.size.action, to: settings.size.target)
-    }
-    func snapshot(_ name: String) {
-        guard let frame = window.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { return }
-        frame.cacheDisplay(in: frame.bounds, to: rep)
-        let image = NSImage(size: frame.bounds.size)
-        image.addRepresentation(rep)
-        save(image, out.appendingPathComponent(name))
-    }
+    var shown: [String] = []
+    for key in ["openLastFile", "lightTheme", "darkTheme", "textSize", "autoPairs", "relativeImages", "revealExport"] { shown.append(await useSetting(key)) }
+    check(shown == ["Nowy dokument", "GitHub", "GitHub", "16", "true", "false", "false"], "controls show the defaults: \(shown)")
+    func snapshot(_ name: String) async { save(try? await settings.web?.takeSnapshot(configuration: nil), out.appendingPathComponent(name)) }
     await wait(0.3)
-    snapshot("settings-github.png")
+    await snapshot("settings-github.png")
 
     // themes
     let themeJS = "return document.documentElement.dataset.theme"
@@ -503,20 +513,22 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     app.systemThemeChanged()
     ok = await shows("night")
     check(ok && checked() == ["Night"], "both documents follow the system into dark mode")
-    snapshot("settings-night.png")
+    await snapshot("settings-night.png")
     app.setTheme(github)
     ok = await shows("github")
     check(ok && Prefs.darkTheme == "github" && Prefs.lightTheme == "github"
-          && settings.dark.titleOfSelectedItem == "GitHub" && checked() == ["GitHub"], "menu in dark mode sets the dark theme")
+          && checked() == ["GitHub"], "menu in dark mode sets the dark theme")
+    let darkShown = await useSetting("darkTheme")
+    check(darkShown == "GitHub", "the open settings follow the menu: \(darkShown)")
     dark = false
     app.systemThemeChanged()
     await wait(0.3)
     app.setTheme(night)
     ok = await shows("night")
-    check(ok && Prefs.lightTheme == "night" && Prefs.darkTheme == "github"
-          && settings.light.titleOfSelectedItem == "Night", "menu in light mode sets the light theme")
-    choose(settings.light, 0)
-    choose(settings.dark, Theme.all.count - 1)
+    let lightShown = await useSetting("lightTheme")
+    check(ok && Prefs.lightTheme == "night" && Prefs.darkTheme == "github" && lightShown == "Night", "menu in light mode sets the light theme")
+    await useSetting("lightTheme", 0)
+    await useSetting("darkTheme", Theme.all.count - 1)
     ok = await shows("github")
     check(ok && Prefs.lightTheme == "github" && Prefs.darkTheme == "night", "theme popups apply at once")
     check(untouched(), "themes leave the documents alone")
@@ -546,18 +558,18 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     var got = await ask(metrics)
     check(got == ["16,36,14.4,16", "16,36,14.4,16"], "text size 16 by default: \(got)")
     for (points, want) in [(12, "12,27,10.8,12"), (28, "28,63,25.2,28")] {
-        resize(points)
+        let shown = await useSetting("textSize", points)
         await wait(0.8)
         got = await ask(metrics)
-        check(got == [want, want] && settings.sizeLabel.stringValue == "\(points) px", "text size \(points): \(got)")
+        check(got == [want, want] && shown == "\(points)", "text size \(points): \(got)")
         let bad = await ask(fits)
         check(bad == ["", ""], "nothing clipped or misplaced at \(points) px: \(bad)")
         save(try? await wc.web.takeSnapshot(configuration: nil), out.appendingPathComponent("web-size-\(points).png"))
     }
-    resize(99)
+    await useSetting("textSize", 99)
     check(Prefs.textSize == 28, "text size is limited to 12-28")
     check(wc.web.pageZoom == zoom && untouched(), "text size leaves zoom and documents alone")
-    resize(16)
+    await useSetting("textSize", 16)
 
     // pairing: typed at the end of each document, then undone
     let typeParen = """
@@ -573,17 +585,17 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     got = await ask(typeParen)
     check(got == ["\n()", "\n()"], "brackets pair by default: \(got)")
     _ = await ask("window.markpad.view.dispatch({changes:{from:0, insert:'Z'}})")
-    settings.pairs.performClick(nil)
+    await useSetting("autoPairs", false)
     await wait(0.3)
     got = await ask(typeParen)
-    check(!Prefs.autoPairs && got.allSatisfy { $0.hasSuffix("\n(") }, "no pairing when switched off: \(got)")
+    check(!Prefs.flag("autoPairs") && got.allSatisfy { $0.hasSuffix("\n(") }, "no pairing when switched off: \(got)")
     _ = await ask("window.markpad.cmd('undo')")
     await wait(0.3)
     check(both.allSatisfy { $0.markdown?.file.text == content }, "undo history survives the switch")
-    settings.pairs.performClick(nil)
+    await useSetting("autoPairs", true)
     await wait(0.3)
     got = await ask(typeParen)
-    check(Prefs.autoPairs && got == ["\n()", "\n()"], "brackets pair again: \(got)")
+    check(Prefs.flag("autoPairs") && got == ["\n()", "\n()"], "brackets pair again: \(got)")
     await wait(0.5)
     for controller in both { controller.markdown?.updateChangeCount(.changeCleared) }
 
@@ -593,15 +605,15 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     let picture = pictures.appendingPathComponent("żółw (2).png")
     try? FileManager.default.removeItem(at: picture)
     try? FileManager.default.copyItem(at: folder.appendingPathComponent("pic.png"), to: picture)
-    choose(settings.images, 1)
-    check(Prefs.relativeImages && untouched(), "relative paths chosen, documents untouched")
+    await useSetting("relativeImages", true)
+    check(Prefs.flag("relativeImages") && untouched(), "relative paths chosen, documents untouched")
     let end = "const v = window.markpad.view; v.dispatch({selection:{anchor: v.state.doc.length}})"
     _ = await ask(end)
     for controller in both { controller.accept([picture]) }
     let relative = imageLink(picture, from: folder)
     check(await until { both.allSatisfy { $0.markdown?.file.text == content + relative } } && !relative.contains("](/"),
           "dropped image is relative to the document: \(relative)")
-    choose(settings.images, 0)
+    await useSetting("relativeImages", false)
     _ = await ask("window.markpad.cmd('undo')")
     await wait(0.5)
     _ = await ask(end)
@@ -630,22 +642,22 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     check(revealed.isEmpty, "exports do not reveal by default")
 
     // reveal after export
-    settings.reveal.performClick(nil)
+    await useSetting("revealExport", true)
     let html = out.appendingPathComponent("reveal.html")
     try? await wc.export(.html, to: html)
-    check(Prefs.revealExport && revealed == [html], "successful export is revealed")
+    check(Prefs.flag("revealExport") && revealed == [html], "successful export is revealed")
     try? await wc.export(.html, to: one)
     check(revealed == [html], "a failed export reveals nothing")
     Dialogs.seen = []
     wc.printExport(nil)
     check(await until { Dialogs.seen == ["print"] } && revealed == [html], "printing reveals nothing")
-    settings.reveal.performClick(nil)
+    await useSetting("revealExport", false)
     try? await wc.export(.html, to: html)
-    check(!Prefs.revealExport && revealed == [html], "reveal off again")
+    check(!Prefs.flag("revealExport") && revealed == [html], "reveal off again")
     check(both.allSatisfy { $0.markdown?.file.text == content + full }, "settings and exports leave the documents alone")
 
     // an untitled document has no folder to be relative to
-    choose(settings.images, 1)
+    await useSetting("relativeImages", true)
     other.newWindowForTab(nil)
     _ = await until { editorControllers.count == 3 && editorControllers.allSatisfy(\.ready) }
     if let new = editorControllers.first(where: { $0 !== wc && $0 !== other }) {
@@ -657,13 +669,11 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     } else {
         check(false, "untitled tab")
     }
-    choose(settings.images, 0)
+    await useSetting("relativeImages", false)
 
     // closing: Escape, then Cmd+W's action
-    let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                  context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
-    window.sendEvent(escape)
-    check(!window.isVisible, "Escape closes the settings")
+    _ = try? await settings.web?.callAsyncJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", contentWorld: .page)
+    check(await until { !window.isVisible }, "Escape closes the settings")
     app.showSettings(nil)
     window.performClose(nil)
     check(!window.isVisible, "performClose (Cmd+W) closes the settings")
@@ -682,7 +692,7 @@ private func checkSettings(_ wc: EditorWindowController, folder: URL, out: URL) 
     check(new != nil && new?.markdown?.fileURL == nil, "launch opens a new document by default")
     new?.markdown?.close()
     app.showSettings(nil)
-    choose(settings.launch, 1)
+    await useSetting("openLastFile", 1)
     Prefs.lastDocument = two.path
     new = await launched()
     check(Prefs.openLastFile && new?.markdown?.fileURL?.lastPathComponent == "ust-2.md", "launch opens the last file when asked")

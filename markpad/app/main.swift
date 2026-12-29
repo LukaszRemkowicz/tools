@@ -25,10 +25,8 @@ SystemWords.follow()
 let app = NSApplication.shared
 let delegate = AppDelegate()
 // the first NSDocumentController created becomes the shared one
-if uiTestFile != nil {
-    _ = SilentDocumentController()
-    installHeadlessMode()
-}
+_ = DocumentController()
+if uiTestFile != nil { installHeadlessMode() }
 app.delegate = delegate
 // a child may reopen documents after a kill, which would otherwise activate it
 app.setActivationPolicy(uiTestFile == nil ? .regular : args.contains("--child") ? .prohibited : .accessory)

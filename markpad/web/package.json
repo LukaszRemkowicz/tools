@@ -30,7 +30,8 @@
     "marked": "18.4.2",
     "marked-alert": "2.1.2",
     "marked-footnote": "1.4.0",
-    "mermaid": "12.4.1"
+    "mermaid": "12.4.1",
+    "node-emoji": "2.2.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

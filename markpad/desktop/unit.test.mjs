@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decode, encode, atomicWrite, within } from './src/files.js';
-import { openSettings, startsInEnglish, DEFAULTS } from './src/settings.js';
+import { decode, encode, atomicWrite, within, placeImage } from './src/files.js';
+import { openSettings, startsInEnglish, DEFAULTS, OPTIONS } from './src/settings.js';
 import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf, reachable, fileOfURL, badName } from './src/paths.js';
 import { EditorState } from '../web/node_modules/@codemirror/state/dist/index.js';
 import { keymap } from '../web/node_modules/@codemirror/view/dist/index.js';
@@ -81,6 +81,11 @@ test('inserted images: relative or full, Windows drives with slashes', () => {
   assert.equal(imageLink('/a/b/obraz (1).png', null, p), '![obraz (1)](/a/b/obraz%20%281%29.png)');
   assert.equal(imageLink('/a/img/x.png', '/a/doc', p), '![x](../img/x.png)');
   assert.equal(imageLink('/a/a:b.png', '/a', p), '![a:b](./a:b.png)');
+  const dot = { dot: true };
+  assert.equal(imageLink('/a/img/x.png', '/a', p, dot), '![x](./img/x.png)');
+  assert.equal(imageLink('/a/img/x.png', '/a/doc', p, dot), '![x](../img/x.png)');
+  assert.equal(imageLink('/a/x.png', null, p, dot), '![x](/a/x.png)');
+  assert.equal(imageLink('/a/b c.md', '/a', p, { picture: false }), '[b c](b%20c.md)');
   assert.equal(imageLink('C:\\d\\img\\x.png', 'C:\\d\\doc', w), '![x](../img/x.png)');
   assert.equal(imageLink('C:\\d\\x.png', null, w), '![x](/C:/d/x.png)');
   assert.equal(imageLink('D:\\x.png', 'C:\\d', w), '![x](/D:/x.png)');
@@ -131,6 +136,33 @@ test('settings survive a restart and a broken file', () => {
   assert.deepEqual(openSettings(file).values, DEFAULTS);
   fs.writeFileSync(file, 'null');
   assert.deepEqual(openSettings(file).values, DEFAULTS);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('options: only sensible values, all of them back to the defaults', () => {
+  const root = temp(), settings = openSettings(path.join(root, 'settings.json'));
+  for (const [key, value] of [['imageCopy', 'elsewhere'], ['indent', 3], ['codeLanguage', 'a`b'], ['separateDark', 1], ['zoom', NaN]]) assert.equal(settings.set(key, value), false, key);
+  for (const [key, value] of [['imageCopy', 'assets'], ['indent', 4], ['readingSpeed', 5], ['sidebarWidth', 300]]) assert.equal(settings.set(key, value), true, key);
+  assert.equal(settings.values.readingSpeed, 100);
+  assert.deepEqual(Object.keys(settings.options()), Object.keys(OPTIONS.DEFAULTS));
+  settings.reset();
+  assert.deepEqual(settings.options(), OPTIONS.DEFAULTS);
+  assert.equal(openSettings(path.join(root, 'settings.json')).values.sidebarWidth, 300);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('an inserted image is copied where asked, never over another file', () => {
+  const root = temp(), image = put(root, 'in/a b.png', 'one'), doc = put(root, 'doc/tekst.md', '');
+  const at = (...names) => path.join(root, 'doc', ...names);
+  assert.equal(placeImage(image, doc, 'none'), image);
+  assert.equal(placeImage(image, doc, 'folder'), at('a b.png'));
+  assert.equal(placeImage(at('a b.png'), doc, 'folder'), at('a b.png'));
+  put(root, 'doc/assets/a b.png', 'two');
+  assert.equal(placeImage(image, doc, 'assets'), at('assets', 'a b 2.png'));
+  assert.equal(placeImage(image, doc, 'assets'), at('assets', 'a b 2.png'));
+  assert.equal(fs.readFileSync(at('assets', 'a b.png'), 'utf8'), 'two');
+  assert.equal(placeImage(image, doc, 'named'), at('tekst.assets', 'a b.png'));
+  assert.equal(fs.readFileSync(image, 'utf8'), 'one');
   fs.rmSync(root, { recursive: true, force: true });
 });
 

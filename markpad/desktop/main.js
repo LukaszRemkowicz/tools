@@ -1,16 +1,17 @@
 // Markpad for Windows and Linux: one window per document, the Mac app's editor inside.
-import { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, nativeTheme, screen, session, powerMonitor, nativeImage } from 'electron';
+import { app, clipboard, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, nativeTheme, screen, session, powerMonitor, nativeImage } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { decode, encode, atomicWrite, realTarget, within } from './src/files.js';
+import { decode, encode, atomicWrite, realTarget, within, placeImage } from './src/files.js';
 import { openSettings, startsInEnglish } from './src/settings.js';
 import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, IMAGES } from './src/paths.js';
 import { searchFolder, byName } from './src/search.js';
-import { KINDS, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
+import { KINDS, findPandoc, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
 import { menuTemplate, themeItems, statsItems, editItems } from './src/menu.js';
 import { L, setEnglish } from './shell/i18n.js';
+import { setReadingSpeed } from './shell/stats.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const testing = process.argv.includes('--selftest');
@@ -54,9 +55,11 @@ const ui = {
   popup: (menu, options) => menu.popup(options),
   present(win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); },
   dark: () => nativeTheme.shouldUseDarkColors,
+  copy: (data) => clipboard.write(data),
 };
 
-const theme = () => (ui.dark() ? settings.values.darkTheme : settings.values.lightTheme);
+const themeKey = () => (ui.dark() && settings.values.separateDark ? 'darkTheme' : 'lightTheme');
+const theme = () => settings.values[themeKey()];
 const docOf = (win) => [...docs].find((d) => d.win === win);
 const current = (win) => docOf(win) ?? docOf(BrowserWindow.getFocusedWindow()) ?? lastUsed;
 const send = (d, message) => { if (d && !d.win.isDestroyed()) d.win.webContents.send('shell', message); };
@@ -117,7 +120,7 @@ function load(d, keep = false) {
 
 function remember(file) {
   settings.set('lastDocument', file);
-  settings.set('recent', [file, ...settings.values.recent.filter((p) => p !== file)]);
+  if (settings.values.keepRecent) settings.set('recent', [file, ...settings.values.recent.filter((p) => p !== file)]);
   buildMenu();
 }
 
@@ -233,11 +236,11 @@ function closeDocument(d) {
 }
 
 /** The chosen file, with `.ext` when none was typed; null when cancelled. */
-async function askTarget(d, ext, label, title) {
+async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   const base = d.path ? path.parse(d.path).name : L('Dokument', 'Document');
   let file = await ui.saveDialog(d.win, {
-    title, defaultPath: path.join(folderOf(d), `${base}.${ext}`),
-    filters: [{ name: label, extensions: ext === 'md' ? ['md', 'markdown'] : [ext] }],
+    title, defaultPath: path.join(folder, `${base}.${ext}`),
+    filters: [{ name: label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
     properties: ['showOverwriteConfirmation'],
   });
   if (!file) return null;
@@ -257,6 +260,9 @@ async function askTarget(d, ext, label, title) {
   return file;
 }
 
+/** A document keeps its extension, a new one gets the chosen one. */
+const extensionOf = (d) => (d.path && path.extname(d.path).slice(1)) || settings.values.newExtension;
+
 /** The disk's version replaces what is in the window. */
 function reload(d, data) {
   const content = decode(data);
@@ -269,7 +275,7 @@ async function save(d, as = false) {
   let file = d.path;
   try {
     if (as || !file) {
-      file = await askTarget(d, 'md', 'Markdown');
+      file = await askTarget(d, extensionOf(d), 'Markdown');
       if (!file) return false;
     }
     const data = encode(d), text = d.text;
@@ -298,7 +304,7 @@ async function save(d, as = false) {
 /** Rename… and Move To…: the file itself goes elsewhere. */
 async function move(d, title) {
   if (!d.path || !fs.existsSync(d.path)) return save(d, true);
-  const file = await askTarget(d, 'md', 'Markdown', title);
+  const file = await askTarget(d, extensionOf(d), 'Markdown', { title });
   if (!file || file === d.path) return false;
   try {
     fs.renameSync(d.path, file);
@@ -356,10 +362,13 @@ async function exportTo(kind, d, destination) {
   return queue(d, async () => {
     await pull(d);
     try {
-      const file = destination ?? await askTarget(d, KINDS[kind], KINDS[kind].toUpperCase());
+      const { exportFolder, lastExportFolder } = settings.values;
+      const folder = exportFolder === 'last' && fs.existsSync(lastExportFolder) ? lastExportFolder : folderOf(d);
+      const file = destination ?? await askTarget(d, KINDS[kind], KINDS[kind].toUpperCase(), { folder });
       if (!file) return false;
+      if (!destination) settings.set('lastExportFolder', path.dirname(file));
       await exportDocument({
-        kind, destination: file, source: d.path, text: d.text, home: os.homedir(),
+        kind, destination: file, source: d.path, text: d.text, home: os.homedir(), pandoc: settings.values.pandocPath,
         renderHTML: (options) => renderHTML(d, options),
       });
       if (settings.values.revealExport) ui.reveal(file);
@@ -480,7 +489,7 @@ async function trash(d, target) {
 
 async function create(d, kind, folder, name) {
   if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) return ui.beep();
-  if (kind === 'file' && !isMarkdown(name)) name += '.md';
+  if (kind === 'file' && !isMarkdown(name)) name += `.${settings.values.newExtension}`;
   if (badName(name)) {
     return showError(d, L(`Nazwa „${name}” nie może być użyta w Windows.`, `“${name}” cannot be used as a name on Windows.`));
   }
@@ -506,17 +515,30 @@ async function follow(d, href) {
 
 async function drop(d, paths) {
   paths.forEach(trust); // the user's own hand
-  const images = [];
+  const links = [], home = d.path ? path.dirname(d.path) : null;
+  const { dropFolder, dropMarkdown, imageCopy, relativeImages, dotSlash } = settings.values;
+  const link = (file) => imageLink(file, home, path, { picture: false, dot: dotSlash });
   for (const file of paths) {
     let info;
     try { info = fs.statSync(file); } catch { continue; }
-    if (info.isDirectory()) send(d, { type: 'expand', path: file });
-    else if (isMarkdown(file)) return openPath(file, { from: d });
+    if (info.isDirectory()) {
+      if (dropFolder === 'link') links.push(link(file));
+      else send(d, { type: 'expand', path: file });
+    } else if (isMarkdown(file)) {
+      if (dropMarkdown !== 'link') return openPath(file, { from: d });
+      links.push(link(file));
+    }
     else if (Object.hasOwn(IMAGES, path.extname(file).slice(1).toLowerCase())) {
-      images.push(imageLink(file, settings.values.relativeImages && d.path ? path.dirname(d.path) : null));
+      let image = file;
+      try {
+        if (d.path) image = placeImage(file, d.path, imageCopy);
+      } catch (error) {
+        await showError(d, L('Nie udało się skopiować obrazu. W dokumencie będzie ścieżka do oryginału.', 'The image could not be copied. The document will point to the original.'), error);
+      }
+      links.push(imageLink(image, relativeImages ? home : null, path, { dot: dotSlash }));
     }
   }
-  if (images.length) send(d, { type: 'insert', text: images.join('\n') });
+  if (links.length) send(d, { type: 'insert', text: links.join('\n') });
 }
 
 // ---- the sidebar's folders ----
@@ -560,10 +582,11 @@ async function list(folder) {
 
 // ---- settings and menu actions ----
 
-const uiState = () => ({ ...settings.values, theme: theme(), sep: path.sep });
+const uiState = () => ({ ...settings.values, options: settings.options(), theme: theme(), sep: path.sep });
 
 function refreshUI() {
   setEnglish(settings.values.english);
+  setReadingSpeed(settings.values.readingSpeed);
   buildMenu();
   docs.forEach((d) => { retitle(d); send(d, { type: 'ui', ui: uiState() }); });
 }
@@ -572,14 +595,41 @@ function set(key, value) {
   if (!settings.set(key, value)) return;
   // one window's sidebar is not pushed onto the others
   if (key === 'sidebarHidden' || key === 'sidebarWidth') return;
-  if (key === 'zoom') docs.forEach((d) => d.win.webContents.setZoomFactor(settings.values.zoom));
+  if (key === 'zoom') applyZoom();
+  if (key === 'keepRecent' && !value) settings.set('recent', []);
   refreshUI();
 }
+
+const applyZoom = () => docs.forEach((d) => d.win.webContents.setZoomFactor(settings.values.zoom));
+
+/** The buttons of the settings window. */
+const settingsActions = {
+  clearRecent: () => actions.clearRecent(),
+  async choosePandoc(d) {
+    const [file] = await ui.openDialog(d.win, {
+      title: L('Wskaż program pandoc', 'Choose the pandoc program'), properties: ['openFile', 'showHiddenFiles'],
+      filters: process.platform === 'win32' ? [{ name: 'pandoc', extensions: ['exe'] }] : [],
+    }) ?? [];
+    if (file) set('pandocPath', file);
+  },
+  async reset(d) {
+    if (await ui.box(d.win, {
+      type: 'question', message: L('Przywrócić ustawienia domyślne?', 'Restore the default settings?'),
+      detail: L('Wszystkie opcje w tym oknie wrócą do stanu początkowego. Dokumenty zostaną bez zmian.',
+        'Every option in this window goes back to how it was at first. Documents stay as they are.'),
+      buttons: [L('Przywróć', 'Restore'), L('Anuluj', 'Cancel')], cancelId: 1,
+    }) !== 0) return;
+    settings.reset();
+    applyZoom();
+    refreshUI();
+  },
+};
 
 const actions = {
   basename: (file) => path.basename(file),
   set,
-  setTheme: (id) => set(ui.dark() ? 'darkTheme' : 'lightTheme', id),
+  setTheme: (id) => set(themeKey(), id),
+  settings: (win) => send(current(win), { type: 'settings', pandoc: findPandoc() ?? '' }),
   shell: (message, win) => send(current(win), message),
   document: (name, win) => documentCommand(name, current(win)),
   export: (kind, win) => { const d = current(win); if (d) exportTo(kind, d); },
@@ -671,7 +721,11 @@ function listen() {
   on('create', (d, kind, folder, name) => {
     if (['file', 'folder'].includes(kind) && isPath(folder) && isString(name, 255)) create(d, kind, folder, name.trim());
   });
-  on('set', (_d, key, value) => { if (isString(key, 40) && !['window', 'recent', 'lastDocument'].includes(key)) set(key, value); });
+  on('set', (_d, key, value) => { if (isString(key, 40) && !['window', 'recent', 'lastDocument', 'lastExportFolder'].includes(key)
+    && (key !== 'pandocPath' || value === '')) set(key, value); }); // a program to run is chosen only in the system's dialog
+  on('action', (d, name) => { if (Object.hasOwn(settingsActions, name)) settingsActions[name](d); });
+  on('copy', (_d, text, html) => { if (typeof text === 'string' && typeof html === 'string') ui.copy(html ? { text, html } : { text }); });
+  on('zoom', (_d, step) => set('zoom', settings.values.zoom * (step > 0 ? 1.1 : 1 / 1.1)));
   on('popup', (d, what, x, y) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     let items;
@@ -691,7 +745,7 @@ app.on('web-contents-created', (_e, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (e) => e.preventDefault());
   contents.on('will-redirect', (e) => e.preventDefault());
-  contents.on('will-frame-navigate', (e) => { if (!e.isMainFrame && e.url !== 'markpad://app/index.html') e.preventDefault(); });
+  contents.on('will-frame-navigate', (e) => { if (!e.isMainFrame && !['markpad://app/index.html', 'markpad://app/settings.html'].includes(e.url)) e.preventDefault(); });
   contents.on('will-attach-webview', (e) => e.preventDefault());
 });
 
@@ -724,6 +778,7 @@ const cliFiles = (argv, cwd) => fileArgs(argv.slice(process.defaultApp ? 2 : 1),
 function start() {
   settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { english: !hidden && startsInEnglish(app.getPreferredSystemLanguages()) });
   setEnglish(settings.values.english);
+  setReadingSpeed(settings.values.readingSpeed);
   protocol.handle('markpad', (request) => {
     const url = new URL(request.url);
     if (url.host === 'export') {

@@ -1,21 +1,21 @@
-// settings.json: the options of Prefs in App.swift, with the same defaults.
+// settings.json: the options of web/options.js, and what the program remembers by itself.
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './files.js';
-import { THEMES } from '../shell/themes.js';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATS } from '../shell/stats.js';
 
+// the source while developing, the copy among the installed program's resources otherwise
+const source = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'options.js');
+export const OPTIONS = await import(pathToFileURL(fs.existsSync(source) ? source : path.join(process.resourcesPath, 'web', 'options.mjs')).href);
+
 export const DEFAULTS = {
-  lightTheme: 'github', darkTheme: 'github', openLastFile: false, textSize: 16, autoPairs: true,
-  relativeImages: false, revealExport: false, zoom: 1, sidebarWidth: 270, sidebarHidden: false,
-  markdownOnly: true, showHidden: false, stat: 'words', wordCount: true, focusMode: false, typewriter: false,
-  english: false, lastDocument: '', recent: [], window: null,
+  ...OPTIONS.DEFAULTS, sidebarWidth: 270, sidebarHidden: false, stat: 'words',
+  english: false, lastDocument: '', lastExportFolder: '', recent: [], window: null,
 };
 
 const within = (low, high) => (v) => Math.min(Math.max(v, low), high);
-const themeId = (v) => (THEMES.some((t) => t.id === v) ? v : undefined);
 const CHECK = {
-  lightTheme: themeId, darkTheme: themeId, textSize: (v) => within(12, 28)(Math.round(v)), zoom: within(0.5, 3),
   sidebarWidth: within(180, 500), stat: (v) => (STATS.includes(v) ? v : undefined),
   recent: (v) => v.filter((p) => typeof p === 'string').slice(0, 10),
 };
@@ -23,6 +23,7 @@ const CHECK = {
 /** The value as it may be stored, or undefined when it is not one. */
 export function clean(key, value) {
   if (!Object.hasOwn(DEFAULTS, key)) return undefined;
+  if (Object.hasOwn(OPTIONS.DEFAULTS, key)) return OPTIONS.clean(key, value);
   if (key === 'window') {
     return value && ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(value[k]))
       ? { x: value.x, y: value.y, width: value.width, height: value.height, maximized: value.maximized === true } : undefined;
@@ -45,17 +46,24 @@ export function openSettings(file, first = {}) {
       if (good !== undefined) values[key] = good;
     }
   } catch { /* missing or broken: the defaults */ }
+  const store = () => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      atomicWrite(file, Buffer.from(JSON.stringify(values, null, 2)));
+    } catch (e) { process.stderr.write(`Markpad settings: ${e.message}\n`); }
+  };
   return {
     values,
+    /** What the settings window shows and the editor needs. */
+    options: () => Object.fromEntries(Object.keys(OPTIONS.DEFAULTS).map((key) => [key, values[key]])),
     set(key, value) {
       const good = clean(key, value);
       if (good === undefined) return false;
       values[key] = good;
-      try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        atomicWrite(file, Buffer.from(JSON.stringify(values, null, 2)));
-      } catch (e) { process.stderr.write(`Markpad settings: ${e.message}\n`); }
+      store();
       return true;
     },
+    /** The options go back to their defaults; what the program remembers stays. */
+    reset() { Object.assign(values, OPTIONS.DEFAULTS); store(); },
   };
 }

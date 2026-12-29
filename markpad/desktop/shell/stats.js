@@ -16,11 +16,14 @@ export const statTitle = (stat) => ({
   time: L('Czas czytania', 'Reading time'),
 })[stat];
 
+let speed = 382;
+export const setReadingSpeed = (words) => { speed = words; };
+
 const number = (stat, c) => c[stat === 'time' ? 'words' : stat] ?? 0;
 
 export function statValue(stat, c) {
   if (stat !== 'time') return String(number(stat, c));
-  return c.words < 382 ? '< 1 min' : `${Math.floor((c.words + 381) / 382)} min`;
+  return c.words < speed ? '< 1 min' : `${Math.ceil(c.words / speed)} min`;
 }
 
 /** What the strip shows: "22 słowa", or "12 z 384 słów" with a selection. */

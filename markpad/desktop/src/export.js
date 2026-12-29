@@ -112,9 +112,10 @@ async function png(contents) {
   return nativeImage.createFromBitmap(whole, { width: WIDTH * 2, height: height * 2 }).toPNG();
 }
 
-export const findPandoc = () => (process.env.PATH ?? '').split(path.delimiter).filter((dir) => path.isAbsolute(dir))
+/** The program chosen in the settings, else the first one found. */
+export const findPandoc = (chosen = '') => (chosen && fs.existsSync(chosen) ? chosen : (process.env.PATH ?? '').split(path.delimiter).filter((dir) => path.isAbsolute(dir))
   .map((dir) => path.join(dir, process.platform === 'win32' ? 'pandoc.exe' : 'pandoc'))
-  .find((file) => fs.existsSync(file));
+  .find((file) => fs.existsSync(file)));
 
 const run = (file, args, cwd) => new Promise((resolve, reject) => {
   execFile(file, args, { cwd, windowsHide: true, maxBuffer: 16e6, timeout: LIMIT }, (error, _out, errors) => (error
@@ -122,12 +123,12 @@ const run = (file, args, cwd) => new Promise((resolve, reject) => {
     : resolve()));
 });
 
-async function pandocTo(kind, text, folder, name, result, scratch) {
-  const pandoc = findPandoc();
+async function pandocTo(kind, text, folder, name, result, scratch, chosen) {
+  const pandoc = findPandoc(chosen);
   if (!pandoc) {
     const install = process.platform === 'win32' ? 'winget install --id JohnMacFarlane.Pandoc' : 'sudo apt install pandoc';
     throw fail(L('Do tego formatu potrzebny jest pandoc', 'This format needs pandoc'),
-      L(`Zainstaluj go poleceniem:\n\n${install}`, `Install it with:\n\n${install}`));
+      L(`Zainstaluj go poleceniem:\n\n${install}\n\nJeśli już go masz, wskaż go w ustawieniach.`, `Install it with:\n\n${install}\n\nIf you have it already, choose it in the settings.`));
   }
   const input = path.join(scratch, 'input.md'), empty = path.join(scratch, 'empty.md');
   fs.writeFileSync(input, text);
@@ -142,7 +143,7 @@ async function pandocTo(kind, text, folder, name, result, scratch) {
 const same = (a, b) => (process.platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase());
 
 /** Writes `destination` from the text in the editor. An existing file is replaced only on success. */
-export async function exportDocument({ kind, destination, source, text, renderHTML, home }) {
+export async function exportDocument({ kind, destination, source, text, renderHTML, home, pandoc }) {
   const target = realTarget(destination);
   if ((source && same(target, realTarget(source))) || isMarkdown(target) || isMarkdown(destination)) {
     throw fail(L('Eksport nie może nadpisać dokumentu Markdown.', 'An export cannot replace a Markdown document.'));
@@ -154,7 +155,7 @@ export async function exportDocument({ kind, destination, source, text, renderHT
     let data;
     if (PANDOC.includes(kind)) {
       const result = path.join(scratch, 'export.' + kind);
-      await pandocTo(kind, text, folder, name, result, scratch);
+      await pandocTo(kind, text, folder, name, result, scratch, pandoc);
       data = fs.readFileSync(result);
     } else {
       const fileBase = pathToFileURL(folder + path.sep).href;

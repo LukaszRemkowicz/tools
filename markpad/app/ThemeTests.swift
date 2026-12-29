@@ -91,6 +91,19 @@ private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: 
             return document.documentElement.lang + ' ' + field?.placeholder;
             """) as? String ?? "-"
     }
+    /// Every section of the settings window.
+    func settingsText() async -> String {
+        (try? await app.settings.web?.callAsyncJavaScript("""
+            return [...document.querySelectorAll('nav button')].map((b) => b.id).map((id) => {
+                document.getElementById(id).click();
+                return document.body.innerText + [...document.querySelectorAll('input')].map((i) => i.placeholder).join(' ');
+            }).join('\\n');
+            """, contentWorld: .page) as? String) ?? "-"
+    }
+    app.showSettings(nil)
+    _ = await until { app.settings.ready }
+    await wait(0.3)
+    let polishSettings = await settingsText()
     let before = all(), text = wc.markdown?.file.text, windows = titles(NSApp.windowsMenu)
     let polishPage = await page()
     await click(1)
@@ -98,10 +111,12 @@ private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: 
     let left = after.filter { $0.range(of: "[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]|Plik|Okno|Widok|Motyw|Kopiuj|Ustawienia|Szukaj|Wersja|Programista|Cofnij|nazwy|Emoji i|Kontakty|Przenie", options: .regularExpression) != nil }
     check(before.filter { $0 == "Udostępnij" || $0 == "Ostatnio otwarte" || $0 == "Otwórz ostatnie" }.count == 2
           && ["Share", "Revert To", "Start Dictation…"].allSatisfy(after.contains), "one list of recent files, and what macOS added follows too")
-    check(left.isEmpty && after.count == before.count && ["Settings…", "Outline", "Text size:", "Hidden", "Files"].allSatisfy(after.contains),
+    check(left.isEmpty && after.count == before.count && ["Settings…", "Settings", "Outline", "Hidden", "Files"].allSatisfy(after.contains),
           "English has no Polish left: \(left) \(before.count) \(after.count)")
     check(wc.counter.title.hasSuffix(" words "), "English counter: \(wc.counter.title)")
-    let englishPage = await page()
+    let englishPage = await page(), englishSettings = await settingsText()
+    check(polishSettings.contains("Rozmiar tekstu") && englishSettings.contains("Text size") && englishSettings.contains("Restore the defaults")
+          && englishSettings.range(of: "[ąćęłńóśźż]|Pliki|Edytor|Obrazy", options: .regularExpression) == nil, "the open settings follow the switch")
     check(polishPage == "pl Znajdź" && englishPage == "en Find", "the page follows: \(polishPage), \(englishPage)")
     check(titles(NSApp.windowsMenu).count == windows.count, "the Window menu still lists the windows: \(windows) \(titles(NSApp.windowsMenu))")
     await picture(wc, out.appendingPathComponent("window-english.png"))
@@ -290,9 +305,13 @@ private func themes(_ folder: URL) async {
               && menu.items.filter { $0.state == .on }.map(\.title) == ["GitHub"], "\(name): \(menu.items.map(\.title))")
     }
     app.showSettings(nil)
-    check(app.settings.light.itemTitles == titles && app.settings.dark.itemTitles == titles, "both settings popups offer the six")
+    _ = await useSetting("lightTheme")
+    let offered = try? await app.settings.web?.callAsyncJavaScript(
+        "return ['lightTheme', 'darkTheme'].map((id) => [...document.getElementById(id).options].map((o) => o.text).join())", contentWorld: .page) as? [String]
+    check(offered == [titles.joined(separator: ","), titles.joined(separator: ",")], "both settings popups offer the six: \(offered ?? [])")
+    save(try? await app.settings.web?.takeSnapshot(configuration: nil), out.appendingPathComponent("settings.png"))
     await wait(0.3)
-    for (window, name) in [(app.settings.window, "settings.png"), (app.about.window, "about.png")] {
+    for (window, name) in [(app.about.window, "about.png")] {
         guard let frame = window?.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { continue }
         frame.cacheDisplay(in: frame.bounds, to: rep)
         let image = NSImage(size: frame.bounds.size)
@@ -377,13 +396,13 @@ private func themes(_ folder: URL) async {
         await wait(0.3)
         let heading = await js(wc, "return parseFloat(getComputedStyle(document.querySelector('.cm-h1')).fontSize)") as? Double ?? 99
         check(at16 == 16 && heading <= 36, "\(theme.title): 16 px means 16 px, headings stay moderate: \(at16) \(heading)")
-        Prefs.textSize = 24
+        _ = Prefs.store("textSize", 24)
         wc.applyOptions()
         await wait(0.5)
         let at24 = await js(wc, size) as? Double ?? 0
         bad = await js(wc, clicks) as? String
         check(abs(at24 - at16 * 1.5) < 0.2 && bad == "", "\(theme.title) at 24 px: \(at16) -> \(at24) \(bad ?? "-")")
-        Prefs.textSize = 16
+        _ = Prefs.store("textSize", 16)
         wc.applyOptions()
         await wait(0.2)
     }

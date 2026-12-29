@@ -5,6 +5,7 @@ import { EditorView, Decoration, WidgetType, keymap, runScopeHandlers } from '@c
 import { deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward,
   deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd } from '@codemirror/commands';
 import { syntaxTree } from '@codemirror/language';
+import { current } from './options.js';
 
 const RAW_BLOCKS = new Set(['FencedCode', 'CodeBlock', 'Frontmatter', 'HTMLBlock', 'CommentBlock', 'Math']);
 
@@ -67,6 +68,8 @@ function analyse(state) {
       const marks = node.node.getChildren(name === 'FencedCode' ? 'CodeMark' : 'FrontmatterMark');
       if (marks.length > 1 && last.number > first.number) merged.set(last.number, 'fence');
     }
+    // a formula inside a sentence is text
+    if (name === 'Math' && doc.sliceString(node.from, node.from + 2) !== '$$') return;
     if (name === 'Table' || name === 'HorizontalRule' || RAW_BLOCKS.has(name)) {
       each(node, (n) => { solid.add(n); if (RAW_BLOCKS.has(name)) raw.add(n); });
     }
@@ -298,7 +301,8 @@ export function enterSpec(state) {
       if (fence.test(nested ? text : text.replace(/^[ \t]*>.*/, ''))) below++;
     }
     // an even number of fences below means this one has no partner yet
-    if (below % 2 === 0) return insert(line.to, `\n${prefix}\n${prefix}${open[2]}`, line.to + 1 + prefix.length);
+    const language = line.text.trimEnd().endsWith(open[2]) ? current.codeLanguage : '';
+    if (below % 2 === 0) return insert(line.to, `${language}\n${prefix}\n${prefix}${open[2]}`, line.to + language.length + 1 + prefix.length);
   }
   const dollars = /^[ \t]*\$\$[ \t]*$/;
   if (atEnd && dollars.test(line.text) && countAfter(doc, line.number, dollars) % 2 === 0) {

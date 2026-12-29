@@ -34,21 +34,26 @@ final class EditorWebView: WKWebView {
     }
 }
 
-/// Markdown destination for an image: relative to `folder` when both share a volume, else the full path.
-func imageLink(_ image: URL, from folder: URL?) -> String {
+/// Markdown for an image, or for a link to a file: relative to `folder` when both share a volume, else the full path.
+func imageLink(_ image: URL, from folder: URL?, picture: Bool = true) -> String {
     var path = image.standardizedFileURL.path
     func volume(_ url: URL) -> URL? { try? url.resourceValues(forKeys: [.volumeURLKey]).volume }
     if let folder, volume(folder) == volume(image) {
         let base = folder.standardizedFileURL.pathComponents, target = image.standardizedFileURL.pathComponents
         let common = zip(base, target).prefix { $0 == $1 }.count
         path = (Array(repeating: "..", count: base.count - common) + target.dropFirst(common)).joined(separator: "/")
+        // the document's own folder has no relative path
+        if path.isEmpty { return imageLink(image, from: nil, picture: picture) }
         // "a:b.png" would read as a URL scheme
-        if path.prefix(while: { $0 != "/" }).contains(":") { path = "./" + path }
+        if path.prefix(while: { $0 != "/" }).contains(":") || (Prefs.flag("dotSlash") && !path.hasPrefix("..")) { path = "./" + path }
     }
     let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "()"))
     let name = image.deletingPathExtension().lastPathComponent.filter { $0 != "[" && $0 != "]" && $0 != "\\" }
-    return "![\(name)](\(path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path))"
+    return (picture ? "!" : "") + "[\(name)](\(path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path))"
 }
+
+/// The self test has one of its own.
+var clipboard = NSPasteboard.general
 
 /// The screen without the menu bar and the Dock. The self test must stay off the real one.
 func screenArea(_ window: NSWindow) -> NSRect {
@@ -258,7 +263,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     /// The counter gives way first in a narrow window; the buttons never move together.
-    private func arrangeCounter() {
+    func arrangeCounter() {
         counter.title = Prefs.stat.label(total, selected) + " "
         counter.setAccessibilityLabel(counter.title)
         counter.isHidden = !Prefs.wordCount || strip.bounds.width < 560
@@ -357,7 +362,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
     func applyOptions() {
         guard ready else { return }
-        js("window.markpad.setOptions(o)", ["o": ["size": Prefs.textSize, "pairs": Prefs.autoPairs, "english": english]])
+        js("window.markpad.setOptions(o)", ["o": Prefs.options.merging(["english": english]) { $1 }])
     }
 
     func applyTheme() {
@@ -440,6 +445,13 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
             if let href = body["href"] as? String { follow(href) }
             return
         }
+        if type == "copy", let text = body["text"] as? String {
+            clipboard.clearContents()
+            clipboard.setString(text, forType: .string)
+            if let html = body["html"] as? String, !html.isEmpty { clipboard.setString(html, forType: .html) }
+            return
+        }
+        if type == "zoom", let step = body["step"] as? Double { return setZoom(web.pageZoom * (step > 0 ? 1.1 : 1 / 1.1)) }
         // a late message from the previous document must never land in this one
         guard body["id"] as? Int == loadID else { return }
         switch type {
@@ -578,24 +590,53 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     // MARK: drop
 
     func accept(_ urls: [URL]) {
-        var images: [String] = []
+        var links: [String] = []
+        let home = markdown?.fileURL?.deletingLastPathComponent(), folder = Prefs.flag("relativeImages") ? home : nil
         for url in urls {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
             if isDirectory.boolValue && !NSWorkspace.shared.isFilePackage(atPath: url.path) {
+                if Prefs.text("dropFolder") == "link" { links.append(imageLink(url, from: home, picture: false)); continue }
                 showFiles(nil)
                 sidebar.reveal(url, expand: true)
             } else if isMarkdown(url) {
-                return open(url)
+                guard Prefs.text("dropMarkdown") == "link" else { return open(url) }
+                links.append(imageLink(url, from: home, picture: false))
             } else if SchemeHandler.images[url.pathExtension.lowercased()] != nil {
-                let folder = Prefs.relativeImages ? markdown?.fileURL?.deletingLastPathComponent() : nil
-                images.append(imageLink(url, from: folder))
+                links.append(imageLink(placed(url), from: folder))
             }
         }
-        if !images.isEmpty { js("window.markpad.insert(text)", ["text": images.joined(separator: "\n")]) }
+        if !links.isEmpty { js("window.markpad.insert(text)", ["text": links.joined(separator: "\n")]) }
     }
 
-    func applyWordCount() { arrangeCounter() }
+    /// The image where the settings want it: a copy beside the document, never over another file, or the original.
+    private func placed(_ image: URL) -> URL {
+        guard let document = markdown?.fileURL else { return image }
+        var folder = document.deletingLastPathComponent()
+        switch Prefs.text("imageCopy") {
+        case "folder": break
+        case "assets": folder.appendPathComponent("assets")
+        case "named": folder.appendPathComponent(document.deletingPathExtension().lastPathComponent + ".assets")
+        default: return image
+        }
+        // a link to a picture would point nowhere from another folder
+        let files = FileManager.default, original = image.resolvingSymlinksInPath(), name = image.deletingPathExtension().lastPathComponent
+        do {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            var copy = folder.appendingPathComponent(image.lastPathComponent), n = 2
+            while files.fileExists(atPath: copy.path) {
+                if files.contentsEqual(atPath: copy.path, andPath: original.path) { return copy }
+                copy = folder.appendingPathComponent("\(name) \(n)").appendingPathExtension(image.pathExtension)
+                n += 1
+            }
+            try files.copyItem(at: original, to: copy)
+            return copy
+        } catch {
+            _ = presentError(ExportError(L("Nie udało się skopiować obrazu.", "The image could not be copied."),
+                                         L("W dokumencie będzie ścieżka do oryginału.", "The document will point to the original.")))
+            return image
+        }
+    }
 
     // MARK: menu
 
@@ -629,8 +670,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     @objc func zoomReset(_ sender: Any?) { setZoom(1) }
 
     private func setZoom(_ zoom: Double) {
-        Prefs.zoom = min(max(zoom, 0.5), 3)
-        editorControllers.forEach { $0.web.pageZoom = Prefs.zoom }
+        appDelegate?.set("zoom", min(max(zoom, 0.5), 3))
     }
 }
 

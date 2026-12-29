@@ -22,6 +22,9 @@ button { font: inherit; }
 .row .twist { width: 10px; flex: none; }
 .row.open svg.twist { transform: rotate(90deg); }
 #outline .row, #hits .row { display: block; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: pre; padding-left: 8px; }
+.fold { width: 18px; height: 18px; padding: 0; margin-right: 2px; border: 0; background: none; color: inherit; vertical-align: middle; }
+.fold svg { display: block; margin: auto; }
+.fold[aria-expanded='true'] svg { transform: rotate(90deg); }
 #search { display: flex; flex-direction: column; }
 #query { margin: 0 10px 5px; padding: 3px 7px; background: var(--bg); color: var(--label); border: 1px solid var(--divider); border-radius: 6px; font: inherit; }
 .small { font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -54,8 +57,9 @@ iframe { flex: 1; width: 100%; border: 0; min-height: 0; }
 dialog { border: 1px solid var(--divider); border-radius: 10px; background: var(--panel); color: var(--label); padding: 20px; }
 dialog::backdrop { background: #0003; }
 #ask form { display: flex; flex-direction: column; gap: 10px; width: 260px; }
-.grid { display: grid; grid-template-columns: auto auto; gap: 10px 8px; align-items: center; }
-.grid > label[for] { justify-self: end; }
-.grid > label[for]::after { content: ':'; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-#textSize { width: 60px; }
+#settings { width: min(780px * var(--unzoom), 100vw - 24px); height: min(600px * var(--unzoom), 100vh - 24px); max-width: none; max-height: none; padding: 0; overflow: hidden; }
+#settings[open] { display: flex; flex-direction: column; }
+#settings header { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--divider); }
+#settings header button { border: 0; border-radius: 5px; background: none; color: inherit; }
+#settings header button:hover { background: color-mix(in srgb, var(--label) 10%, transparent); }

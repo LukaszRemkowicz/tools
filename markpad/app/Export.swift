@@ -21,6 +21,11 @@ struct ExportError: LocalizedError {
 var pandocCandidates = ["/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc",
                         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/pandoc").path]
 
+/// The program chosen in the settings, else the first one found.
+func findPandoc() -> String? {
+    ([Prefs.text("pandocPath")] + pandocCandidates).first { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) }
+}
+
 /// The self test replaces this, so Finder is never opened.
 var revealFile: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
@@ -178,9 +183,9 @@ extension EditorWindowController {
         let name = source?.deletingPathExtension().lastPathComponent ?? L("Dokument", "Document")
 
         if kind.needsPandoc {
-            guard let pandoc = pandocCandidates.first(where: files.isExecutableFile(atPath:)) else {
+            guard let pandoc = findPandoc() else {
                 throw ExportError(L("Do tego formatu potrzebny jest pandoc", "This format needs pandoc"),
-                                  L("Zainstaluj go poleceniem:\n\nbrew install pandoc", "Install it with:\n\nbrew install pandoc"))
+                                  L("Zainstaluj go poleceniem:\n\nbrew install pandoc\n\nJeśli już go masz, wskaż go w ustawieniach.", "Install it with:\n\nbrew install pandoc\n\nIf you have it already, choose it in the settings."))
             }
             let input = scratch.appendingPathComponent("input.md")
             try Data(markdown.file.text.utf8).write(to: input)
@@ -223,7 +228,7 @@ extension EditorWindowController {
         } else {
             try files.moveItem(at: result, to: destination)
         }
-        if Prefs.revealExport { revealFile(destination) }
+        if Prefs.flag("revealExport") { revealFile(destination) }
     }
 
     private func renderHTML(_ options: [String: Any]) async throws -> String {
@@ -238,10 +243,14 @@ extension EditorWindowController {
         let panel = NSSavePanel()
         let source = markdown?.fileURL
         panel.directoryURL = source?.deletingLastPathComponent()
+        if Prefs.text("exportFolder") == "last", let last = Prefs.exportFolder, FileManager.default.fileExists(atPath: last) {
+            panel.directoryURL = URL(fileURLWithPath: last)
+        }
         panel.nameFieldStringValue = (source?.deletingPathExtension().lastPathComponent ?? L("Dokument", "Document")) + "." + kind.ext
         if let type = UTType(filenameExtension: kind.ext) { panel.allowedContentTypes = [type] }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
+            Prefs.exportFolder = url.deletingLastPathComponent().path
             Task { @MainActor in
                 do { try await self.export(kind, to: url) } catch { _ = self.presentError(error) }
             }

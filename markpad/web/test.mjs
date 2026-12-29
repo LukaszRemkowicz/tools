@@ -13,14 +13,15 @@ await build({
     contents: "export * from './editor.js'; export * from './export.js'; export { EditorState, EditorSelection } from '@codemirror/state';"
       + "export { insertBracket } from '@codemirror/autocomplete';export { ensureSyntaxTree } from '@codemirror/language';export { undo, history } from '@codemirror/commands';"
       + "export { parseCellInline, findCurrentTableRange, parseTable, serializeTable, splitRowCells } from './node_modules/@atomic-editor/editor/dist/table-widget.js';"
-      + "export { liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec } from './live.js';",
+      + "export { liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec } from './live.js';export { current, clean, DEFAULTS, SECTIONS } from './options.js';export { smartSpec, markSpec, emojiSource, typing } from './typing.js';"
+      + "export { insertNewlineContinueMarkup } from '@codemirror/lang-markdown';export { CompletionContext } from '@codemirror/autocomplete';",
     resolveDir: '.',
   },
   outfile: out, bundle: true, format: 'esm', platform: 'node', plugins: [patches],
   external: ['mermaid', 'katex'], logLevel: 'error',
 });
 const { visibleText, count, ensureSyntaxTree, undo, history, parseTable, serializeTable, splitRowCells, findCurrentTableRange, EditorState, EditorSelection, documentExtensions, formatSpec, headings, outline, linkAt, alerts, exportHTML, insertBracket, parseCellInline,
-  liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec } = await import(out);
+  liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, current, clean, DEFAULTS, SECTIONS, smartSpec, markSpec, emojiSource, typing, markdownSyntax, textRules, insertNewlineContinueMarkup, CompletionContext } = await import(out);
 
 const state = (doc, anchor = 0, head = anchor) =>
   EditorState.create({ doc, selection: EditorSelection.single(anchor, head), extensions: documentExtensions });
@@ -55,6 +56,10 @@ assert.equal(run('link', 'x', 0, 1), '[x]()');
 assert.equal(run('image', ''), '![]()');
 assert.equal(run('h2', 'Tytuł', 3), '## Tytuł');
 assert.equal(run('h2', '## Tytuł', 4), 'Tytuł');
+{ // in an empty line the caret goes after the mark, ready to type
+  const s = state('a\n\nb', 2), next = s.update(formatSpec(s, 'h1')).state;
+  assert.deepEqual([next.doc.toString(), next.selection.main.head], ['a\n# \nb', 4]);
+}
 assert.equal(run('h3', '## Tytuł'), '### Tytuł');
 assert.equal(run('paragraph', '###### a'), 'a');
 assert.equal(run('ul', 'a\nb', 0, 3), '- a\n- b');
@@ -352,6 +357,110 @@ const counted = '---\ntitle: x\n---\n# Zażółć *gęślą* 👨‍👩‍👧\
 assert.deepEqual(count(visibleText(state(counted))), { words: 8, chars: count(visibleText(state(counted))).chars, solid: 24, lines: 4 });
 assert.deepEqual(count('Zażółć 👨‍👩‍👧\n\nab'), { words: 2, chars: 10, solid: 9, lines: 2 });
 assert.deepEqual(count(visibleText(state('**ab** cd'), 0, 6)), { words: 1, chars: 2, solid: 2, lines: 1 });
+
+// ---- the settings ----
+{
+  const items = SECTIONS.flatMap((x) => x.groups).flatMap((g) => g.items), keys = items.filter((o) => o.key).map((o) => o.key);
+  assert.equal(new Set(keys).size, keys.length, 'every option once');
+  for (const o of items) {
+    assert.ok(o.title.length === 2 && o.title.every(Boolean), `both languages: ${o.key ?? o.action}`);
+    if (o.key) assert.equal(clean(o.key, o.value), o.value, `the default of ${o.key} is allowed`);
+    if (o.needs) assert.ok(keys.includes(o.needs), o.key);
+  }
+  for (const [key, value, want] of [['textSize', 99, 28], ['textSize', NaN], ['zoom', 0.1, 0.5], ['bullet', 'x'], ['indent', '2'], ['emoji', 1], ['nope', 1],
+    ['__proto__', {}], ['codeLanguage', 'c++', 'c++'], ['codeLanguage', 'a`\n']]) assert.equal(clean(key, value), want, `${key} ${value}`);
+
+  const using = (options, fn) => { Object.assign(current, options); try { return fn(); } finally { Object.assign(current, DEFAULTS, { english: false }); } };
+  const editing = (text) => {
+    const at = text.indexOf('|^');
+    return EditorState.create({ doc: text.replace('|^', ''), selection: { anchor: at }, extensions: [textRules, markdownSyntax(), typing()] });
+  };
+  const shown = (s) => s.sliceDoc(0, s.selection.main.head) + '|^' + s.sliceDoc(s.selection.main.head);
+  /** Types the characters one by one, as the editor does. */
+  const typeAll = (text, chars) => {
+    let s = editing(text);
+    for (const ch of chars) {
+      const spec = smartSpec(s, ch) ?? markSpec(s, ch) ?? { changes: { from: s.selection.main.head, insert: ch }, selection: { anchor: s.selection.main.head + 1 } };
+      s = s.update(spec).state;
+    }
+    return shown(s);
+  };
+
+  using({ headingStyle: 'setext' }, () => {
+    assert.equal(run('h1', 'Tytuł', 3), 'Tytuł\n=====');
+    assert.equal(run('h2', '# Tytuł'), 'Tytuł\n-----');
+    assert.equal(run('h1', 'Tytuł\n=====\n\nx'), 'Tytuł\n\nx');
+    assert.equal(run('h3', 'Tytuł\n=====\n\nx'), '### Tytuł\n\nx');
+    assert.equal(run('h1', '- punkt'), '# - punkt', 'not inside a list');
+    assert.equal(run('h1', 'a\nb', 2), 'a\n# b', 'not under a line of text');
+    const s = state('Tytuł', 3);
+    assert.equal(s.update(formatSpec(s, 'h1')).state.selection.main.head, 3);
+  });
+  assert.equal(run('h2', 'Tytuł\n=====\n\nx'), '## Tytuł\n\nx');
+  assert.equal(run('paragraph', 'Tytuł\n---'), 'Tytuł');
+  using({ bullet: '*', ordered: 'one', codeLanguage: 'python' }, () => {
+    assert.equal(run('ul', 'a\nb', 0, 3), '* a\n* b');
+    assert.equal(run('task', 'a'), '* [ ] a');
+    assert.equal(run('ol', 'a\nb', 0, 3), '1. a\n1. b');
+    assert.equal(run('fence', ''), '```python\n\n```');
+    assert.equal(after(enterSpec, '```|^'), '```python\n|^\n```');
+    assert.equal(after(enterSpec, '```js|^'), '```js\n|^\n```');
+    let s = editing('1. a|^');
+    insertNewlineContinueMarkup({ state: s, dispatch: (tr) => { s = tr.state; } });
+    assert.equal(shown(s), '1. a\n1. |^');
+  });
+
+  using({ smartQuotes: true, smartDashes: true }, () => {
+    assert.equal(typeAll('|^', '"Ala" i **"Ola"**'), '„Ala” i **„Ola”**|^');
+    assert.equal(typeAll('a |^', '-- b'), 'a – b|^');
+    assert.equal(typeAll('a |^', '--- b'), 'a — b|^');
+    assert.equal(typeAll('|^', '---'), '---|^', 'a rule');
+    assert.equal(typeAll('| a |\n|^', '| --- |'), '| a |\n| --- ||^', 'a table');
+    assert.equal(typeAll('`x|^`', '"--'), '`x"--|^`', 'code');
+    assert.equal(typeAll('```\nx|^\n```', '"--'), '```\nx"--|^\n```', 'a code block');
+    assert.equal(typeAll('[a](b |^', '"t"'), '[a](b "t"|^', 'the title of a link');
+    assert.equal(typeAll('<!|^', '-- x'), '<!-- x|^', 'a comment');
+  });
+  using({ smartQuotes: true, english: true }, () => assert.equal(typeAll('|^', '"it\'s"'), '“it’s”|^'));
+  assert.equal(typeAll('a |^', '"--'), 'a "--|^', 'off');
+
+  using({ pairMarks: true }, () => {
+    assert.equal(typeAll('a |^', '*'), 'a *|^*');
+    assert.equal(typeAll('a |^', '**b**'), 'a **b**|^');
+    assert.equal(typeAll('a |^', '`b`'), 'a `b`|^');
+    assert.equal(typeAll('|^', '* a'), '* a|^', 'a bullet');
+    assert.equal(typeAll('|^', '**b**'), '**b**|^');
+    assert.equal(typeAll('|^', '```'), '```|^', 'a code block');
+    assert.equal(typeAll('a|^', '_b'), 'a_b|^', 'inside a word');
+    assert.equal(typeAll('a |^', '~~b~~'), 'a ~~b~~|^');
+  });
+
+  const names = (doc) => { const [, tree] = [0, ensureSyntaxTree(editing(doc + '|^'), doc.length, 1e9)]; const all = new Set(); tree.iterate({ enter: (n) => { all.add(n.name); } }); return all; };
+  const extra = 'H~2~O x^2^ ==tak== $a_b$ www.a.pl\n\n> [!NOTE]\n> x';
+  for (const [name, key] of [['Subscript', 'subscript'], ['Superscript', 'superscript'], ['Highlight', 'highlight'], ['Math', 'inlineMath'], ['URL', 'autolink']]) {
+    assert.equal(using({ [key]: true }, () => names(extra).has(name)), true, `${name} on`);
+    assert.equal(using({ [key]: false }, () => names(extra).has(name)), false, `${name} off`);
+  }
+  assert.ok(names('$$\na\n$$').has('Math'), 'a block of math stays');
+  assert.equal(using({ highlight: true }, () => names('a === b === c').has('Highlight')), false);
+  using({ inlineMath: true }, () => assert.equal(after(enterSpec, 'ala $x$ ma|^ kota'), 'ala $x$ ma\n\n|^ kota'));
+
+  const html = (doc, options) => { Object.assign(current, options); return exportHTML(doc, { bare: true, slug: (x) => x }).finally(() => Object.assign(current, DEFAULTS)); };
+  const all = await html(extra, { subscript: true, superscript: true, highlight: true, inlineMath: true });
+  assert.match(all, /H<sub>2<\/sub>O x<sup>2<\/sup> <mark>tak<\/mark> .*<math.*<a href="http:\/\/www\.a\.pl/s);
+  assert.match(all, /markdown-alert/);
+  assert.match(await exportHTML('---\nważne\n\n---\n', { bare: true, part: true, slug: (x) => x }), /ważne/, 'a part copied between two rules stays');
+  assert.match(await html(extra, { autolink: false, alerts: false }), /<p>H~2~O x\^2\^ ==tak== \$a_b\$ www\.a\.pl<\/p>\s*<blockquote>\s*<p>\[!NOTE\]/);
+  assert.match(await html('cena $5 i $10, ~~nie~~', { inlineMath: true, subscript: true }), /<p>cena \$5 i \$10, <del>nie<\/del><\/p>/);
+  assert.match(await html('a\nb'), /a<br>b/);
+  assert.doesNotMatch(await html('a\nb', { keepBreaks: false }), /<br>/);
+  assert.match(await html('```\na\nb\n```', { lineNumbers: true }), /line-number">1<\/span>a\n<span class="line-number">2<\/span>b\n<\/code>/);
+
+  const find = (doc) => { const s = editing(doc); return emojiSource(new CompletionContext(s, s.selection.main.head, false)); };
+  assert.equal(find('hej :smi|^').options.find((o) => o.label === ':smile:').apply, '😄');
+  for (const doc of ['o 10:30|^', '`:smi|^`', 'a::smi|^']) assert.equal(find(doc), null, doc);
+}
+console.log('OK: settings');
 
 // read-only check on real files: counts only, never names or content
 if (process.argv.includes('--corpus')) {

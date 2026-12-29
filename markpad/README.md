@@ -20,6 +20,20 @@ The file on disk is the document: opening and saving never reformat it.
 
 The program speaks Polish and English. It starts in the language of your system (English when that is another one); the PL | EN switch above the text changes it.
 
+## Settings
+
+⌘, (Ctrl+, on Windows and Linux) opens one window with everything, in seven parts:
+
+- **Files**: what opens on launch, recent files, the extension of new files, what dropping a file or a folder does, the sidebar
+- **Editor**: indents, closing brackets and Markdown marks, emoji, what copying takes, focus and typewriter mode
+- **Images**: copy an inserted image next to the document, relative paths
+- **Markdown**: how headings, bullets and numbers are written, extra syntax (formulas in text, `==highlight==`, `H~2~O`, `x^2^`), curly quotes and dashes, code blocks, paragraphs
+- **Export**: the folder, the theme, the path to pandoc
+- **Appearance**: themes for light and dark mode, text size, zoom, formatting buttons, the word counter
+- **General**: shortcuts (Mac), back to the defaults
+
+Changes apply at once in all open windows. The list of options lives in one file for all systems, `web/options.js`.
+
 ## Run it from source
 
 The current code, without a certificate or an installer:

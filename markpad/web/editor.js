@@ -1,6 +1,5 @@
 import { EditorState, EditorSelection, ChangeSet, Compartment, Prec } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, WidgetType, keymap, dropCursor } from '@codemirror/view';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { history, historyKeymap, defaultKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
 import { search, searchKeymap, openSearchPanel, closeSearchPanel } from '@codemirror/search';
 import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language';
@@ -10,11 +9,14 @@ import { classHighlighter, tags } from '@lezer/highlight';
 import {
   prosemarkMarkdownSyntaxExtensions, emojiMarkdownSyntaxExtension, dashMarkdownSyntaxExtension,
   defaultHideExtensions, imageExtension, horizonalRuleExtension, revealBlockOnArrowExtension,
-  codeBlockDecorationsExtension, fixedTabWidthExtension, foldableSyntaxFacet, visiblePosAtCoords,
+  codeBlockDecorationsExtension, fixedTabWidthExtension, foldableSyntaxFacet, visiblePosAtCoords, mathMarkdownSyntaxExtension,
 } from '@prosemark/core';
 import { tables } from './node_modules/@atomic-editor/editor/dist/table-widget.js';
 import katex from 'katex';
 import { liveBlocks, verticalKeys, sourceKeys } from './live.js';
+import { current, clean } from './options.js';
+import { typing } from './typing.js';
+import { drawToolbar } from './toolbar.js';
 
 // ---- formatting commands (pure: state -> transaction spec) ----
 
@@ -55,6 +57,19 @@ function prefixSpec(state, lines, prefix) {
   }));
   return { changes, selection: state.selection.map(changes, 1) };
 }
+
+/** The underline of a heading written on two lines, with its level. */
+function underline(state, line) {
+  if (line.number === state.doc.lines) return null;
+  const next = state.doc.line(line.number + 1);
+  let node = ensureSyntaxTree(state, next.to, 200)?.resolveInner(next.from + next.text.search(/\S|$/), 1);
+  while (node && !/^SetextHeading/.test(node.name)) node = node.parent;
+  // a heading of several lines keeps its underline
+  return node && node.from >= line.from ? { line: next, level: +node.name.slice(-1) } : null;
+}
+/** Whether new headings can be underlined: levels 1 and 2, on lines of their own. */
+const underlined = (state, lines, level) => current.headingStyle === 'setext' && level && level < 3 && lines.every((l) => l.text.replace(HEADING, '').trim()
+  && !/^\s*([>+*-]|\d+[.)])\s/.test(l.text) && (l.number === 1 || !state.doc.line(l.number - 1).text.trim()));
 
 const HEADING = /^#{1,6}(?:[ \t]+|$)/;
 const QUOTE = /^ {0,3}> ?/;
@@ -99,8 +114,21 @@ export function formatSpec(state, name) {
   if (level || name === 'paragraph') {
     const lines = selectedLines(state);
     const mark = level ? '#'.repeat(+level) + ' ' : '';
-    const same = level && lines.every((l) => l.text.startsWith(mark));
-    return prefixSpec(state, lines, (t) => [HEADING.exec(t)?.[0] ?? '', same ? '' : mark]);
+    const under = new Map(lines.map((l) => [l.number, underline(state, l)]));
+    const same = level && lines.every((l) => l.text.startsWith(mark) || under.get(l.number)?.level === +level);
+    const below = !same && underlined(state, lines, level);
+    const changes = [];
+    for (const l of lines) {
+      const old = HEADING.exec(l.text)?.[0] ?? '', rule = under.get(l.number)?.line;
+      if (under.get(l.number - 1)) continue; // an underline goes with the line above
+      changes.push({ from: l.from, to: l.from + old.length, insert: same || below ? '' : mark });
+      if (rule) changes.push({ from: rule.from - 1, to: rule.to });
+      if (below) changes.push({ from: l.to, insert: '\n' + (level === '1' ? '=' : '-').repeat(Math.max(3, l.text.slice(old.length).trim().length)) });
+    }
+    const set = state.changes(changes);
+    // the caret stays in its line, on its text
+    const stay = (pos) => (below || state.doc.lineAt(pos).length ? Math.min(set.mapPos(pos, 1), set.mapPos(state.doc.lineAt(pos).to, -1)) : set.mapPos(pos, 1));
+    return { changes: set, selection: EditorSelection.create(state.selection.ranges.map((r) => EditorSelection.range(stay(r.anchor), stay(r.head))), state.selection.mainIndex) };
   }
   if (name === 'quote') {
     const lines = selectedLines(state);
@@ -112,12 +140,12 @@ export function formatSpec(state, name) {
     const all = lines.every((l) => LIST_TYPE[name].test(l.text));
     return prefixSpec(state, lines, (t, i) => {
       const [old, indent] = LIST.exec(t);
-      const mark = { ul: '- ', ol: `${i + 1}. `, task: '- [ ] ' }[name];
+      const mark = { ul: `${current.bullet} `, ol: current.ordered === 'one' ? '1. ' : `${i + 1}. `, task: `${current.bullet} [ ] ` }[name];
       return [old, indent + (all ? '' : mark)];
     });
   }
   if (name === 'table') return insertBlock(state, '| ', ' |  |\n| --- | --- |\n|  |  |');
-  if (name === 'fence') return insertBlock(state, '```\n', '\n```', true);
+  if (name === 'fence') return insertBlock(state, `\`\`\`${current.codeLanguage}\n`, '\n```', true);
   if (name === 'math') return insertBlock(state, '$$\n', '\n$$', true);
   if (name === 'hr') return insertBlock(state, '---', '');
   if (name === 'frontmatter') {
@@ -184,22 +212,48 @@ const keepBreaks = EditorState.transactionFilter.of((tr) => {
 // above this the document opens as plain source: block analysis and widgets cost too much
 export const LIVE_LIMIT = 1_000_000;
 
-// shared by the editor and the round-trip test
-export const documentExtensions = [
+// ---- the Markdown that is understood ----
+
+const HighlightMark = { resolve: 'Highlight', mark: 'HighlightMark' };
+const highlightSyntax = {
+  defineNodes: [{ name: 'Highlight' }, { name: 'HighlightMark', style: tags.processingInstruction }],
+  parseInline: [{
+    name: 'Highlight',
+    after: 'Emphasis',
+    parse(cx, next, pos) {
+      // exactly two: === is something else
+      if (next !== 61 || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61 || cx.char(pos - 1) === 61) return -1;
+      return cx.addDelimiter(HighlightMark, pos, pos + 2, !/^\s?$/.test(cx.slice(pos + 2, pos + 3)), !/^\s?$/.test(cx.slice(pos - 1, pos)));
+    },
+  }],
+};
+// $x$ only when wanted: a sentence may have two prices
+const blockMath = { ...mathMarkdownSyntaxExtension, parseInline: mathMarkdownSyntaxExtension.parseInline.map((p) => (
+  { ...p, parse: (cx, next, pos) => (next === 36 && cx.char(pos + 1) !== 36 ? -1 : p.parse(cx, next, pos)) })) };
+
+export const markdownSyntax = () => markdown({
+  base: markdownLanguage,
+  codeLanguages: languages,
+  extensions: [
+    // emoji and dash syntax would replace text the user typed
+    { remove: ['Emoji', ...['Subscript', 'Superscript', 'Autolink'].filter((name) => !current[name.toLowerCase()])] },
+    ...prosemarkMarkdownSyntaxExtensions.filter((e) => ![emojiMarkdownSyntaxExtension, dashMarkdownSyntaxExtension, mathMarkdownSyntaxExtension].includes(e)),
+    current.inlineMath ? mathMarkdownSyntaxExtension : blockMath,
+    current.highlight ? highlightSyntax : [],
+  ],
+});
+const SYNTAX = ['inlineMath', 'highlight', 'subscript', 'superscript', 'autolink', 'alerts', 'mermaid', 'lineNumbers', 'wrapCode', 'paragraphIndent'];
+
+// shared by the editor and the round-trip test; the editor adds the Markdown it is set to
+export const textRules = [
   EditorState.lineSeparator.of('\n'),
   EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n?/g, '\n')),
   keepBreaks,
   keepTableDelimiters,
   // no pairing of backticks, also inside code fences whose language would add them
   Prec.highest(EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '"', "'"] } }])),
-  markdown({
-    base: markdownLanguage,
-    codeLanguages: languages,
-    // emoji and dash syntax would replace text the user typed
-    extensions: [{ remove: ['Emoji'] }, ...prosemarkMarkdownSyntaxExtensions.filter(
-      (e) => e !== emojiMarkdownSyntaxExtension && e !== dashMarkdownSyntaxExtension)],
-  }),
 ];
+export const documentExtensions = [textRules, markdownSyntax()];
 
 // ---- headings, math, mermaid ----
 
@@ -216,6 +270,7 @@ const ALERT = /^( {0,3}>[ \t]?)(\[!(note|tip|important|warning|caution)\])[ \t]*
 
 export function alerts(state) {
   const found = [];
+  if (!current.alerts) return found;
   syntaxTree(state).iterate({ enter: (node) => {
     if (node.name !== 'Blockquote') return;
     const first = state.doc.lineAt(node.from);
@@ -242,7 +297,7 @@ class AlertTitle extends WidgetType {
 const lineStyles = ViewPlugin.fromClass(class {
   constructor(view) { this.build(view); }
   update(u) {
-    if (u.docChanged || u.viewportChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state)) this.build(u.view);
+    if (u.docChanged || u.viewportChanged || u.selectionSet || u.transactions.some((tr) => tr.reconfigured) || syntaxTree(u.startState) !== syntaxTree(u.state)) this.build(u.view);
   }
   build(view) {
     const { state } = view;
@@ -269,6 +324,18 @@ const lineStyles = ViewPlugin.fromClass(class {
         ranges.push(Decoration.replace({ widget: new AlertTitle(alert.type) }).range(alert.mark, alert.mark + alert.length));
       }
     }
+    syntaxTree(state).iterate({ from, to, enter: ({ name, from: a, to: b, node }) => {
+      if (name === 'FencedCode' && current.lineNumbers) {
+        const first = state.doc.lineAt(a).number, last = state.doc.lineAt(b).number - (node.getChildren('CodeMark').length > 1);
+        for (let n = Math.max(first + 1, state.doc.lineAt(from).number); n <= Math.min(last, state.doc.lineAt(to).number); n++) {
+          ranges.push(Decoration.line({ class: 'cm-numbered', attributes: { 'data-line': String(n - first) } }).range(state.doc.line(n).from));
+        }
+      } else if (name === 'Paragraph' && current.paragraphIndent && node.parent.name === 'Document') lines(a, a, () => 'cm-indented');
+      if (!/^(Highlight|Subscript|Superscript)$/.test(name) || b <= a) return;
+      ranges.push(Decoration.mark({ class: `cm-${name.toLowerCase()}` }).range(a, b));
+      if (state.selection.ranges.some((r) => r.from <= b && r.to >= a)) return;
+      for (const mark of node.getChildren(`${name}Mark`)) ranges.push(Decoration.replace({}).range(mark.from, mark.to));
+    } });
     this.decorations = Decoration.set(ranges, true);
   }
 }, { decorations: (v) => v.decorations });
@@ -278,7 +345,7 @@ class Rendered extends WidgetType {
   constructor(kind, code, theme) { super(); Object.assign(this, { kind, code, theme }); }
   eq(o) { return o.kind === this.kind && o.code === this.code && o.theme === this.theme; }
   toDOM(view) {
-    const el = document.createElement('div');
+    const el = document.createElement(this.kind === 'formula' ? 'span' : 'div');
     el.className = `cm-rendered-${this.kind}`;
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
@@ -286,8 +353,8 @@ class Rendered extends WidgetType {
       view.focus();
     });
     const fail = (error) => { el.classList.add('cm-render-error'); el.textContent = String(error?.message ?? error); };
-    if (this.kind === 'math') {
-      try { katex.render(this.code, el, { displayMode: true }); } catch (e) { fail(e); }
+    if (this.kind !== 'mermaid') {
+      try { katex.render(this.code, el, { displayMode: this.kind === 'math' }); } catch (e) { fail(e); }
     } else {
       el.textContent = '…';
       import('mermaid').then(async ({ default: mermaid }) => {
@@ -313,7 +380,8 @@ const renderedBlocks = [
     nodePath: 'Math',
     buildDecorations: (state, node) => {
       const text = state.sliceDoc(node.from, node.to);
-      if (!text.startsWith('$$') || text.length < 5) return;
+      if (!text.startsWith('$$')) return Decoration.replace({ widget: new Rendered('formula', text.slice(1, -1), theme()) }).range(node.from, node.to);
+      if (text.length < 5) return;
       return blockWidget(state, node, new Rendered('math', text.slice(2, -2), theme()));
     },
   }),
@@ -321,7 +389,7 @@ const renderedBlocks = [
     nodePath: 'FencedCode',
     buildDecorations: (state, node) => {
       const info = node.node.getChild('CodeInfo');
-      if (!info || state.sliceDoc(info.from, info.to).trim() !== 'mermaid') return;
+      if (!current.mermaid || !info || state.sliceDoc(info.from, info.to).trim() !== 'mermaid') return;
       const code = node.node.getChildren('CodeText').map((c) => state.sliceDoc(c.from, c.to)).join('');
       return blockWidget(state, node, new Rendered('mermaid', code, theme()));
     },
@@ -426,8 +494,7 @@ const viewModes = ({ focus, typewriter }) => [
 
 // ---- browser ----
 
-let english = false;
-const brokenImage = () => (english ? 'Could not show the image: ' : 'Nie można wyświetlić obrazka: ');
+const brokenImage = () => (current.english ? 'Could not show the image: ' : 'Nie można wyświetlić obrazka: ');
 const polish = {
   Find: 'Znajdź', Replace: 'Zamień', next: 'następne', previous: 'poprzednie', all: 'wszystkie',
   'match case': 'wielkość liter', regexp: 'wyrażenie regularne', 'by word': 'całe słowa',
@@ -445,17 +512,16 @@ function start() {
   // WebKit on the Mac; the page around the editor on Windows and Linux
   const post = (message) => (window.webkit?.messageHandlers.markpad ?? window.parent.markpadHost)?.postMessage(message);
   const mac = !!window.webkit; // Ctrl+click follows a link on Windows and Linux
-  const openHint = () => (mac ? '⌘' : 'Ctrl') + (english ? '-click opens the address' : '+klik otwiera adres');
+  const openHint = () => (mac ? '⌘' : 'Ctrl') + (current.english ? '-click opens the address' : '+klik otwiera adres');
   const mode = new Compartment(), extra = new Compartment();
   let modes = {};
   const base = document.head.appendChild(document.createElement('base'));
-  const pairing = new Compartment(), sizing = new Compartment();
-  let id = 0, sourceMode = false, big = false, autoPairs = true, size = 16, timer, selecting;
+  const typed = new Compartment(), syntax = new Compartment(), sizing = new Compartment();
+  let id = 0, sourceMode = false, big = false, timer, selecting;
   // a theme, not a plain style: only a theme change makes CodeMirror measure line heights again
-  const textSize = () => EditorView.theme({ '&': { '--size': `${size}px` } });
+  const textSize = () => EditorView.theme({ '&': { '--size': `${current.textSize}px` } });
   const remeasure = () => view.dispatch({ effects: sizing.reconfigure(textSize()) });
-  const wording = new Compartment(), phrases = () => EditorState.phrases.of(english ? {} : polish);
-  const pairs = () => (autoPairs ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []);
+  const wording = new Compartment(), phrases = () => EditorState.phrases.of(current.english ? {} : polish);
 
   const followLink = (href) => {
     if (!href.startsWith('#')) return post({ type: 'link', href });
@@ -494,16 +560,26 @@ function start() {
     return true;
   };
 
+  // the finished text instead of its Markdown; the program puts it on the clipboard, a page may not wait for its HTML
+  const copyFormatted = (v) => {
+    const { state } = v, ranges = state.selection.ranges.filter((r) => !r.empty);
+    if (current.copyMarkdown || sourceMode || !ranges.length) return false;
+    const text = ranges.map((r) => visibleText(state, r.from, r.to)).join('\n'), source = ranges.map((r) => state.sliceDoc(r.from, r.to)).join('\n\n');
+    import('./export.js').then(({ exportHTML }) => exportHTML(source, { bare: true, part: ranges[0].from > 0, slug })).then((html) => post({ type: 'copy', text, html }), () => post({ type: 'copy', text, html: '' }));
+    return true;
+  };
+
   const makeState = (doc) => EditorState.create({
     doc,
     extensions: [
-      documentExtensions, pairing.of(pairs()), sizing.of(textSize()), history(), dropCursor(), indentOnInput(), bracketMatching(), search({ top: true }),
+      textRules, syntax.of(markdownSyntax()), typed.of(typing()), sizing.of(textSize()), history(), dropCursor(), indentOnInput(), bracketMatching(), search({ top: true }),
       syntaxHighlighting(classHighlighter),
       syntaxHighlighting(HighlightStyle.define([{ tag: tags.strikethrough, textDecoration: 'line-through' }])),
       keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab].filter((k) => !MENU_KEYS.has(k.key) && (mac || k.key !== 'Ctrl-m'))), // Ctrl+M must not take Tab away
       EditorView.lineWrapping,
       wording.of(phrases()),
       EditorView.updateListener.of((u) => {
+        if (!current.wrapCode && (u.selectionSet || u.docChanged)) u.view.requestMeasure({ key: codeLine, read: caretOutOfSight, write: (move) => move?.() });
         if (!u.docChanged) {
           if (u.selectionSet) { clearTimeout(selecting); selecting = setTimeout(stats, 250); }
           return;
@@ -516,8 +592,14 @@ function start() {
       }),
       EditorView.domEventHandlers({
         // CodeMirror would take the whole line when nothing is selected
-        copy: (e, v) => emptySelection(e, v),
-        cut: (e, v) => emptySelection(e, v),
+        copy: (e, v) => (!current.copyLine && emptySelection(e, v)) || (copyFormatted(v) && (e.preventDefault(), true)),
+        cut: (e, v) => {
+          if (!current.copyLine && emptySelection(e, v)) return true;
+          if (!copyFormatted(v)) return false;
+          e.preventDefault();
+          v.dispatch(v.state.replaceSelection(''), { scrollIntoView: true, userEvent: 'delete.cut' });
+          return true;
+        },
         drop: (e) => (e.dataTransfer?.files.length ? (e.preventDefault(), true) : false),
         mousedown: (e, v) => {
           if (!(mac ? e.metaKey : e.ctrlKey) || e.button !== 0) return false;
@@ -553,11 +635,49 @@ function start() {
   }, true);
 
   new MutationObserver((records) => {
-    if (!english) return;
+    if (!current.english) return;
     for (const { addedNodes } of records) for (const node of addedNodes) {
       if (node.classList?.contains('cm-atomic-table-menu')) node.querySelectorAll('button').forEach((b) => { b.textContent = TABLE_MENU[b.textContent] ?? b.textContent; });
     }
   }).observe(document.body, { childList: true });
+
+  // code that is not wrapped: a long line moves its whole block, so the short ones get as wide as the longest
+  function codeLine(node) {
+    return current.wrapCode ? null : (node.nodeType === 1 ? node : node.parentElement)?.closest('.cm-fenced-code-line:not(.cm-fenced-code-line-first)');
+  }
+  function block(line) {
+    const lines = [line];
+    for (let l = line.previousElementSibling; l && codeLine(l) === l; l = l.previousElementSibling) lines.unshift(l);
+    for (let l = line.nextElementSibling; l && codeLine(l) === l; l = l.nextElementSibling) lines.push(l);
+    const range = document.createRange();
+    const widths = lines.map((l) => { range.selectNodeContents(l); return range.getBoundingClientRect().width; });
+    const widest = Math.max(...widths);
+    // the editor watches its lines: this is not an edit
+    view.observer.ignore(() => lines.forEach((l, i) => l.style.setProperty('--rest', `${Math.round(widest - widths[i])}px`)));
+    return lines;
+  }
+  view.scrollDOM.addEventListener('wheel', ({ target }) => { const line = codeLine(target); if (line) block(line); }, { capture: true, passive: true });
+  view.scrollDOM.addEventListener('scroll', ({ target }) => {
+    const line = target === view.scrollDOM ? null : codeLine(target), left = target.scrollLeft;
+    if (line) for (const other of block(line)) if (Math.abs(other.scrollLeft - left) > 1) other.scrollLeft = left;
+  }, true);
+  function caretOutOfSight() {
+    const { head } = view.state.selection.main, line = !current.wrapCode && codeLine(view.domAtPos(head).node);
+    if (!line) return null;
+    const caret = view.coordsAtPos(head), box = line.getBoundingClientRect(), edge = 24;
+    const by = !caret ? 0 : Math.max(caret.left - box.right + edge, 0) || Math.min(caret.left - box.left - edge, 0);
+    return by ? () => { line.scrollLeft += by; } : null;
+  }
+
+  let wheel = 0;
+  window.addEventListener('wheel', (e) => {
+    if (!current.wheelZoom || !(mac ? e.metaKey : e.ctrlKey)) return;
+    e.preventDefault();
+    wheel += e.deltaY;
+    if (Math.abs(wheel) < 40) return;
+    post({ type: 'zoom', step: wheel < 0 ? 1 : -1 });
+    wheel = 0;
+  }, { passive: false });
 
   // where the caret was when the page was locked: inert takes the focus away
   let held = null;
@@ -640,17 +760,25 @@ function start() {
       view.dispatch({ selection: view.state.selection }); // re-render diagrams
     },
     setOptions(options) {
-      autoPairs = options.pairs;
-      if (options.english !== english) {
-        english = options.english;
-        document.documentElement.lang = english ? 'en' : 'pl';
+      const old = { ...current }, changed = (...keys) => keys.some((key) => old[key] !== current[key]);
+      for (const [key, value] of Object.entries(options)) {
+        const good = key === 'english' ? value === true : clean(key, value);
+        if (good !== undefined) current[key] = good;
+      }
+      if (changed('english')) {
+        document.documentElement.lang = current.english ? 'en' : 'pl';
         closeSearchPanel(view); // its labels are made when it opens
         view.dispatch({ effects: wording.reconfigure(phrases()) });
         document.querySelectorAll('.cm-image-broken').forEach((note) => { note.firstChild.data = brokenImage(); note.title = openHint(); });
       }
-      const resized = options.size !== size;
-      size = options.size;
-      view.dispatch({ effects: [pairing.reconfigure(pairs()), ...(resized ? [sizing.reconfigure(textSize())] : [])] });
+      const { classList } = document.documentElement, relaid = changed('textSize', ...SYNTAX);
+      classList.toggle('code-nowrap', !current.wrapCode);
+      drawToolbar(window.markpad.cmd);
+      view.dispatch({ effects: [
+        typed.reconfigure(typing()),
+        ...(relaid ? [sizing.reconfigure(textSize())] : []),
+        ...(changed(...SYNTAX) ? [syntax.reconfigure(markdownSyntax()), mode.reconfigure(sourceMode || big ? raw : live)] : []),
+      ] });
       view.dispatch({ selection: view.state.selection });
     },
     setModes(next) {

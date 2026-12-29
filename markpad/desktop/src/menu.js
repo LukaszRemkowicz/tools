@@ -39,7 +39,7 @@ export function menuTemplate(act, settings, theme) {
   return [
     { label: 'Markpad', submenu: [
       item(L('O programie Markpad', 'About Markpad'), act.about), sep,
-      view(L('Ustawienia…', 'Settings…'), 'settings', 'Ctrl+,'), sep,
+      item(L('Ustawienia…', 'Settings…'), act.settings, 'Ctrl+,'), sep,
       item(L('Zakończ Markpad', 'Quit Markpad'), act.quit, 'Ctrl+Q'),
     ] },
     { label: L('Plik', 'File'), submenu: [

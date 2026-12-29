@@ -55,5 +55,6 @@ run selftest limit 110 "$APP" --selftest
 run ui ui ui ""
 run repairs ui repairs --repairs
 run themes ui themes --themes
+run options ui options --options
 echo "logs and snapshots: $OUT"
 exit $failed
