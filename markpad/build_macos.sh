@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds build/Markpad.app and its installer build/Markpad-VERSION.pkg, both signed. `./build_macos.sh 0.2.0` sets that version first.
-# Env: SIGN_ID (default "Developer ID Application", "-" = ad-hoc, no installer), NOTARY_PROFILE (also has Apple notarize the .pkg).
+# Env: SIGN_ID (default "Developer ID Application"; build_macos_dev.sh passes "-": ad-hoc, no installer), NOTARY_PROFILE (also has Apple notarize the .pkg).
 set -eu
 cd "$(dirname "$0")"
 APP=build/Markpad.app
@@ -21,9 +21,9 @@ cp app/Markpad.icns "$APP/Contents/Resources/"
 swiftc -O -swift-version 5 -target arm64-apple-macos15.0 app/*.swift -o "$APP/Contents/MacOS/Markpad"
 
 ID="${SIGN_ID:-Developer ID Application}"
-if [ "$ID" = "-" ] || ! security find-identity -v -p codesigning | grep -q "$ID"; then
+if [ "$ID" = "-" ]; then
     codesign --force -s - "$APP"
-    echo "Gotowe: $PWD/$APP $VERSION (bez certyfikatu, więc bez instalatora)"
+    echo "Gotowe: $PWD/$APP $VERSION (robocza, bez certyfikatu i instalatora)"
     exit 0
 fi
 codesign --force --options runtime --timestamp -s "$ID" "$APP"

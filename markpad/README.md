@@ -12,7 +12,7 @@ Wymaga: macOS 15+ (Apple Silicon), Command Line Tools (`swiftc`), Node i npm.
     ./build_macos.sh
     open build/Markpad.app
 
-`build_macos.sh` tworzy podpisany program i instalator `build/Markpad-<wersja>.pkg`, który wkłada go do Aplikacji. Podpis to certyfikat Developer ID z pęku kluczy (bez niego powstaje sam program, bez instalatora). `NOTARY_PROFILE=<profil notarytool> ./build_macos.sh` dodatkowo wysyła instalator do sprawdzenia przez Apple; potrzebne tylko wtedy, gdy ma trafić na inny Mac.
+`build_macos.sh` tworzy podpisany program i instalator `build/Markpad-<wersja>.pkg`, który wkłada go do Aplikacji. Podpis to certyfikat Developer ID z pęku kluczy. Do pracy na co dzień jest `./build_macos_dev.sh`: sam program, bez certyfikatu i instalatora. `NOTARY_PROFILE=<profil notarytool> ./build_macos.sh` dodatkowo wysyła instalator do sprawdzenia przez Apple; potrzebne tylko wtedy, gdy ma trafić na inny Mac.
 
 Przy pierwszym uruchomieniu skrypt pobiera paczki (`npm ci`). Podpisywanie wymaga internetu (znacznik czasu Apple).
 
