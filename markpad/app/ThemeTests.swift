@@ -60,8 +60,6 @@ private func picture(_ wc: EditorWindowController, _ url: URL) async {
 @MainActor
 private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: URL) async {
     func titles(_ menu: NSMenu?) -> [String] { (menu?.items ?? []).flatMap { [$0.title] + titles($0.submenu) } }
-    // what macOS adds stays in the language the app was launched in
-    let system: Set = ["Zamknij wszystkie", "Przywróć do", "Udostępnij", "Wypełnianie", "Kontakty…", "Hasła…", "Karta kredytowa…", "Uruchom Dyktowanie…", "Emoji i symbole"]
     func texts(_ view: NSView?) -> [String] {
         guard let view else { return [] }
         var own = [view.toolTip ?? "", view.accessibilityLabel() ?? ""]
@@ -72,7 +70,12 @@ private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: 
     }
     func all() -> [String] {
         titles(NSApp.mainMenu) + texts(app.settings.window?.contentView) + [app.settings.window?.title ?? ""]
+            + texts(app.about.window?.contentView) + [app.about.window?.title ?? "", system()]
             + texts(wc.strip) + texts(wc.sidebar.search) + texts(wc.sidebar.view).filter { ["Files", "Pliki", "Hidden", "Ukryte"].contains($0) } + titles(wc.statsMenu())
+    }
+    // words macOS chooses itself: an unnamed document, an error, undo
+    func system() -> String {
+        [MarkdownDocument().displayName, CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: "/a.md"]).localizedDescription, UndoManager().undoMenuItemTitle].joined(separator: "|")
     }
     func click(_ segment: Int) async {
         wc.language.selectedSegment = segment
@@ -92,9 +95,9 @@ private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: 
     let polishPage = await page()
     await click(1)
     let after = all()
-    let left = after.filter { !system.contains($0) && $0.range(of: "[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]|Plik|Okno|Widok|Motyw|Kopiuj|Ustawienia|Szukaj", options: .regularExpression) != nil }
-    check(before.filter { $0 == "Udostępnij" || $0 == "Ostatnio otwarte" || $0 == "Otwórz ostatnie" }.count == 2 && system.isSubset(of: after),
-          "one list of recent files, and what macOS added stays: \(system.subtracting(after))")
+    let left = after.filter { $0.range(of: "[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]|Plik|Okno|Widok|Motyw|Kopiuj|Ustawienia|Szukaj|Wersja|Programista|Cofnij|nazwy|Emoji i|Kontakty|Przenie", options: .regularExpression) != nil }
+    check(before.filter { $0 == "Udostępnij" || $0 == "Ostatnio otwarte" || $0 == "Otwórz ostatnie" }.count == 2
+          && ["Share", "Revert To", "Start Dictation…"].allSatisfy(after.contains), "one list of recent files, and what macOS added follows too")
     check(left.isEmpty && after.count == before.count && ["Settings…", "Outline", "Text size:", "Hidden", "Files"].allSatisfy(after.contains),
           "English has no Polish left: \(left) \(before.count) \(after.count)")
     check(wc.counter.title.hasSuffix(" words "), "English counter: \(wc.counter.title)")
@@ -104,8 +107,9 @@ private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: 
     await picture(wc, out.appendingPathComponent("window-english.png"))
     await click(0)
     _ = await js(wc, "document.querySelector('.cm-search [name=close]')?.click()")
-    let back = all()
-    check(back == before, "and back to Polish: \(Set(back).symmetricDifference(before))")
+    func plain(_ words: [String]) -> [String] { words.map { $0.replacingOccurrences(of: "\u{a0}", with: " ") } }
+    let back = plain(all())
+    check(back == plain(before), "and back to Polish: \(Set(back).symmetricDifference(plain(before)))")
     check(wc.markdown?.file.text == text && wc.markdown?.isDocumentEdited == false, "the switch leaves the document alone")
 }
 
@@ -197,7 +201,7 @@ private func themes(_ folder: URL) async {
     }
     strip("at full width")
     check(window.titlebarAccessoryViewControllers.allSatisfy { $0 === wc.bigNote }, "nothing of ours in the title bar")
-    let names = ["Nowy dokument (⌘T)", "Wygląd", "Pokaż lub ukryj panel boczny (⇧⌘L)", "Konspekt (⌃⌘1)"]
+    let names = ["Nowy dokument (⌘T)", "Wygląd", "Pokaż lub ukryj panel boczny (⇧⌘L)", "Spis treści (⌃⌘1)"]
     check(buttons.map(\.toolTip) == names && buttons.map { $0.accessibilityLabel() } == names
           && buttons.allSatisfy { $0.image != nil && $0.action != nil }, "tooltips, labels and symbols")
     check(window.titlebarAppearsTransparent && window.titlebarSeparatorStyle == .none, "the title bar is part of the page")
@@ -288,11 +292,12 @@ private func themes(_ folder: URL) async {
     app.showSettings(nil)
     check(app.settings.light.itemTitles == titles && app.settings.dark.itemTitles == titles, "both settings popups offer the six")
     await wait(0.3)
-    if let frame = app.settings.window?.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+    for (window, name) in [(app.settings.window, "settings.png"), (app.about.window, "about.png")] {
+        guard let frame = window?.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { continue }
         frame.cacheDisplay(in: frame.bounds, to: rep)
         let image = NSImage(size: frame.bounds.size)
         image.addRepresentation(rep)
-        save(image, out.appendingPathComponent("settings.png"))
+        save(image, out.appendingPathComponent(name))
     }
     app.settings.window?.close()
 

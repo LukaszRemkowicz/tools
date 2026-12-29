@@ -94,7 +94,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     override func loadView() {
         let root = Backdrop(frame: NSRect(x: 0, y: 0, width: 270, height: 750))
         tabs.frame = NSRect(x: 10, y: 750 - 34, width: 250, height: 24)
-        tabs.segmentDistribution = .fillEqually
+        tabs.segmentDistribution = .fillProportionally  // equal thirds would cut "Spis treści"
         tabs.autoresizingMask = [.width, .minYMargin]
         tabs.selectedSegment = 0
         tabs.target = self
@@ -153,7 +153,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     var tab: Int { tabs.selectedSegment }
 
     func applyLanguage() {
-        for (n, name) in [L("Pliki", "Files"), L("Konspekt", "Outline"), L("Szukaj", "Search")].enumerated() { tabs.setLabel(name, forSegment: n) }
+        for (n, name) in [L("Pliki", "Files"), L("Spis treści", "Outline"), L("Szukaj", "Search")].enumerated() { tabs.setLabel(name, forSegment: n) }
         only.title = L("Tylko .md", ".md only")
         hidden.title = L("Ukryte", "Hidden")
         search.applyLanguage()

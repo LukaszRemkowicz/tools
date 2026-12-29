@@ -193,7 +193,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         sidebar.owner = self
         sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.canCollapse = true
-        sidebarItem.minimumThickness = 180
+        sidebarItem.minimumThickness = 225  // the three tabs in Polish
         sidebarItem.maximumThickness = 500
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         let divided = ThemedSplitView()
@@ -275,7 +275,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         for (view, name) in [
             (plus, L("Nowy dokument (⌘T)", "New document (⌘T)")), (appearanceButton, L("Wygląd", "Appearance")),
             (sidebarButton, L("Pokaż lub ukryj panel boczny (⇧⌘L)", "Show or hide the sidebar (⇧⌘L)")),
-            (outlineButton, L("Konspekt (⌃⌘1)", "Outline (⌃⌘1)")), (language, L("Język", "Language")),
+            (outlineButton, L("Spis treści (⌃⌘1)", "Outline (⌃⌘1)")), (language, L("Język", "Language")),
         ] as [(NSControl, String)] {
             view.toolTip = name
             view.setAccessibilityLabel(name)
@@ -284,6 +284,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         bigLabel.stringValue = L("Duży dokument (ponad 1 000 000 znaków): tryb źródłowy, bez podglądu, żeby edycja nie zwalniała.",
                                  "Large document (over 1,000,000 characters): source mode, without the preview, to keep editing fast.")
         arrangeCounter()
+        synchronizeWindowTitleWithDocumentName()
         sidebar.applyLanguage()
         if ready { applyOptions() }
     }

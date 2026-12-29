@@ -118,6 +118,7 @@ var editorControllers: [EditorWindowController] {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     lazy var settings = SettingsWindowController()
+    lazy var about = AboutWindowController()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -181,6 +182,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         renameMenu()
         settings.close()
         settings = SettingsWindowController()
+        let aboutShown = about.window?.isVisible == true
+        about.close()
+        about = AboutWindowController()
+        if aboutShown { showAbout(nil) }
         editorControllers.forEach { $0.applyLanguage() }
     }
 
@@ -200,8 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         DispatchQueue.main.async { self.applyTheme() }
     }
 
-    /// The system's own panel; an empty build number, or it would read "0.1.0 (0.1.0)".
-    @objc func showAbout(_ sender: Any?) { NSApp.orderFrontStandardAboutPanel(options: [.version: ""]) }
+    @objc func showAbout(_ sender: Any?) { about.showWindow(sender) }
 
     @objc func showSettings(_ sender: Any?) { settings.showWindow(sender) }
 
@@ -277,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item.title = fresh.title
             if let submenu = fresh.submenu { item.submenu?.title = submenu.title }
         }
+        SystemWords.rename((NSApp.mainMenu.map(items) ?? []).filter { !ownItems.contains($0) })
     }
 
     private func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
@@ -374,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             mine(L("Tryb maszyny do pisania", "Typewriter Mode"), #selector(toggleTypewriter(_:)), String(UnicodeScalar(NSF9FunctionKey)!), []), sep(),
             item(L("Panel boczny", "Sidebar"), #selector(EditorWindowController.toggleFileSidebar(_:)), "l", [.command, .shift]),
             item(L("Pliki", "Files"), #selector(EditorWindowController.showFiles(_:)), "3", [.control, .command]),
-            item(L("Konspekt", "Outline"), #selector(EditorWindowController.showOutline(_:)), "1", [.control, .command]),
+            item(L("Spis treści", "Outline"), #selector(EditorWindowController.showOutline(_:)), "1", [.control, .command]),
             mine(L("Pokaż ukryte pliki", "Show Hidden Files"), #selector(toggleHidden(_:)), ".", [.command, .shift]),
             mine(L("Licznik słów", "Word Count"), #selector(toggleWordCount(_:))), sep(),
             item(L("Powiększ", "Zoom In"), #selector(EditorWindowController.zoomIn(_:)), "="),

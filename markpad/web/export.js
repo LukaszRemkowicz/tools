@@ -50,7 +50,7 @@ async function codeBlock(token) {
 const CSS = `
 body { font: 16px/1.6 'Open Sans', -apple-system, 'Helvetica Neue', sans-serif; color: #333; background: #fff; max-width: 860px; margin: 0 auto; padding: 30px; overflow-wrap: break-word; }
 h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1em 0 0.6em; break-after: avoid; page-break-after: avoid; }
-h1 { font-size: 2.25em; border-bottom: 1px solid #eee; } h2 { font-size: 1.75em; border-bottom: 1px solid #eee; }
+h1 { font-size: 2.25em; } h2 { font-size: 1.75em; } h1, h2 { padding-bottom: 0.15em; border-bottom: 1px solid #eee; }
 h3 { font-size: 1.5em; } h4 { font-size: 1.25em; }
 a { color: #4183c4; } img { max-width: 100%; }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }

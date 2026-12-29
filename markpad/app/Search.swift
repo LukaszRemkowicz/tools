@@ -118,6 +118,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         table.action = #selector(clicked)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: height - 66))
         scroll.documentView = table
+        table.sizeLastColumnToFit()  // the column starts 100 points wide; from here on it follows the panel
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -209,8 +210,11 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             let name = url.standardizedFileURL.pathComponents.dropFirst(base).joined(separator: "/")
             text = NSMutableAttributedString(string: name, attributes: [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
         }
+        // in the text itself: the label's own setting does not reach it, and words would wrap out of sight
+        let oneLine = NSMutableParagraphStyle()
+        oneLine.lineBreakMode = hit == nil ? .byTruncatingHead : .byTruncatingTail  // a path keeps its file name
+        text.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: text.length))
         let label = NSTextField(labelWithAttributedString: text)
-        label.lineBreakMode = .byTruncatingTail
         label.toolTip = hit?.text ?? url.path
         return label
     }

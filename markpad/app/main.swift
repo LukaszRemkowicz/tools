@@ -21,6 +21,7 @@ if let uiTestFile {
 }
 
 if uiTestFile == nil { Prefs.startLanguage() }  // before anything asks the bundle for a text
+SystemWords.follow()
 let app = NSApplication.shared
 let delegate = AppDelegate()
 // the first NSDocumentController created becomes the shared one

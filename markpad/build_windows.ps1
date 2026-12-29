@@ -31,7 +31,7 @@ try {
 
     $installer = Join-Path (Get-Location) "dist\Markpad-$Version-windows-x64.exe"
     if (-not (Test-Path $installer)) { throw "Missing: $installer" }
-    Write-Host "Gotowe: $installer"
+    Write-Host "Done: $installer"
 } finally {
     Pop-Location
 }

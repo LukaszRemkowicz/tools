@@ -13,4 +13,4 @@ rm -rf dist
 npx --no-install electron-builder --linux --x64 --publish never "-c.extraMetadata.version=$VERSION"
 PKG="$PWD/dist/Markpad-$VERSION-linux-x64.deb"
 [ -f "$PKG" ]
-echo "Gotowe: $PKG"
+echo "Done: $PKG"

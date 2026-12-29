@@ -3,8 +3,8 @@
 # Env: SIGN_ID (default "Developer ID Application"; build_macos_dev.sh passes "-": ad-hoc, no installer), NOTARY_PROFILE (also has Apple notarize the .pkg).
 set -eu
 cd "$(dirname "$0")"
-APP=build/Markpad.app
-if pgrep -f "$PWD/$APP/Contents/MacOS/Markpad" > /dev/null; then echo "Markpad jest otwarty: zamknij go i uruchom ponownie." >&2; exit 1; fi
+APP="${APP:-build/Markpad.app}"
+if pgrep -f "$PWD/$APP/Contents/MacOS/Markpad" > /dev/null; then echo "Markpad is open: quit it and run this again." >&2; exit 1; fi
 [ $# -eq 0 ] || (cd web && npm version "$1" --no-git-tag-version --allow-same-version)
 VERSION=$(node -p 'require("./web/package.json").version')   # single source: package.json
 [ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --legacy-peer-deps)
@@ -23,7 +23,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos15.0 app/*.swift -o "$APP/Co
 ID="${SIGN_ID:-Developer ID Application}"
 if [ "$ID" = "-" ]; then
     codesign --force -s - "$APP"
-    echo "Gotowe: $PWD/$APP $VERSION (robocza, bez certyfikatu i instalatora)"
+    echo "Done: $PWD/$APP $VERSION (development build, no certificate, no installer)"
     exit 0
 fi
 codesign --force --options runtime --timestamp -s "$ID" "$APP"
@@ -52,4 +52,4 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
         sleep 30
     done
 fi
-echo "Gotowe: $PWD/$APP $VERSION i $PWD/$PKG"
+echo "Done: $PWD/$APP $VERSION and $PWD/$PKG"

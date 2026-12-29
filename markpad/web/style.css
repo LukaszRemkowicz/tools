@@ -81,8 +81,9 @@ body { background: var(--bg); color: var(--text); overflow: hidden; -webkit-font
 #editor .cm-line.cm-h2 { font-size: 1.75em; line-height: 1.26; }
 #editor .cm-line.cm-h3 { font-size: 1.5em; line-height: 1.43; }
 #editor .cm-line.cm-h4 { font-size: 1.25em; line-height: 1.4; }
+/* the rule is a little under the line of text, clear of the tails of g, p and y */
 #editor .cm-line:is(.cm-h1, .cm-h2) { position: relative; }
-#editor .cm-line:is(.cm-h1, .cm-h2)::after { content: ''; position: absolute; left: 0; right: 0; bottom: calc(var(--size, 16px) * var(--below, 0)); height: 1px; background: var(--rule); pointer-events: none; }
+#editor .cm-line:is(.cm-h1, .cm-h2)::after { content: ''; position: absolute; left: 0; right: 0; bottom: calc(var(--size, 16px) * var(--below, 0) - 0.15em); height: 1px; background: var(--rule); pointer-events: none; }
 #editor .cm-line.cm-h6 { color: var(--muted); }
 /* the level of the heading with the caret, in the margin; the two largest are plain to see */
 #editor .cm-here:is(.cm-h3, .cm-h4, .cm-h5, .cm-h6) { position: relative; }

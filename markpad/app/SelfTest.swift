@@ -837,6 +837,11 @@ private func checkSearchPanel(_ wc: EditorWindowController, folder: URL, out: UR
     panel.field.stringValue = "igla"
     panel.start()
     check(await until { !panel.running } && panel.rows.count == 2, "search results arrive: \(panel.rows.count)")
+    let tall = (0..<panel.rows.count).compactMap { panel.tableView(NSTableView(), viewFor: nil, row: $0) as? NSTextField }
+        .map { $0.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 40, height: 500)).height ?? 99 }
+    check(tall.count == 2 && tall.allSatisfy { $0 < 24 }, "a result is one line, cut at its end and not at a word: \(tall)")
+    let list = panel.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first
+    check((list?.tableColumns[0].width ?? 0) > panel.bounds.width - 30, "results use the whole panel: \(list?.tableColumns[0].width ?? 0) of \(panel.bounds.width)")
     panel.open(row: 1)
     _ = await until { wc.markdown?.fileURL?.lastPathComponent == "cel.md" }
     await wait(1.5)
