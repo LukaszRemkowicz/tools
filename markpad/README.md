@@ -9,10 +9,10 @@ Plik na dysku jest dokumentem: otwarcie i zapis niczego nie przeformatowują.
 
 Wymaga: macOS 15+ (Apple Silicon), Command Line Tools (`swiftc`), Node i npm.
 
-    ./build.sh
+    ./build_macos.sh
     open build/Markpad.app
 
-`build.sh` tworzy podpisany program i instalator `build/Markpad-<wersja>.pkg`, który wkłada go do Aplikacji. Podpis to certyfikat Developer ID z pęku kluczy (bez niego powstaje sam program, bez instalatora). `NOTARY_PROFILE=<profil notarytool> ./build.sh` dodatkowo wysyła instalator do sprawdzenia przez Apple; potrzebne tylko wtedy, gdy ma trafić na inny Mac.
+`build_macos.sh` tworzy podpisany program i instalator `build/Markpad-<wersja>.pkg`, który wkłada go do Aplikacji. Podpis to certyfikat Developer ID z pęku kluczy (bez niego powstaje sam program, bez instalatora). `NOTARY_PROFILE=<profil notarytool> ./build_macos.sh` dodatkowo wysyła instalator do sprawdzenia przez Apple; potrzebne tylko wtedy, gdy ma trafić na inny Mac.
 
 Przy pierwszym uruchomieniu skrypt pobiera paczki (`npm ci`). Podpisywanie wymaga internetu (znacznik czasu Apple).
 
@@ -21,9 +21,13 @@ Testy (niczego nie pokazują na ekranie):
     ./test.sh              # wszystkie zestawy po kolei, na kopiach plików z testdata/
     ./test.sh --corpus     # dodatkowo sprawdza pliki .md z ~/Projects (tylko odczyt)
 
-Skrypt nie przebudowuje istniejącej aplikacji (może być właśnie otwarta) — po zmianach w źródłach najpierw `./build.sh`. Logi i zrzuty ekranu trafiają do katalogu, którego ścieżkę wypisuje na końcu.
+Skrypt nie przebudowuje istniejącej aplikacji (może być właśnie otwarta) — po zmianach w źródłach najpierw `./build_macos.sh`. Logi i zrzuty ekranu trafiają do katalogu, którego ścieżkę wypisuje na końcu.
 
 Naraz działa tylko jeden test. Kończy się sam, gdy trwa za długo, gdy razem ze swoimi procesami zajmie ponad 2 GB, gdy Macowi brakuje pamięci (wtedy skrypt czeka i zaczyna zestaw od nowa) albo gdy system zacznie otwierać dla niego okno zapisu (`app/TestGuard.swift`).
+
+## Okno
+
+Dwuklik na górnej belce (także na pustym miejscu paska z ikonami) rozszerza okno na cały ekran bez nowego pulpitu, drugi przywraca poprzedni rozmiar. Program pamięta rozmiar i położenie ostatnio używanego okna.
 
 ## Pasek nad tekstem
 
@@ -112,8 +116,8 @@ Gdy inny program zmieni plik z niezachowanymi zmianami, do wyboru są: „Zachow
 
 ## Wersja
 
-Numer jest w jednym miejscu: pole `version` w `web/package.json` (odpowiednik `pyproject.toml`). `build.sh` wpisuje go do programu, widać go w menu Markpad → „O programie Markpad”. Nowa wersja:
+Numer jest w jednym miejscu: pole `version` w `web/package.json` (odpowiednik `pyproject.toml`). `build_macos.sh` wpisuje go do programu, widać go w menu Markpad → „O programie Markpad”. Nowa wersja:
 
-    ./build.sh 0.2.0    # wpisuje numer do package.json i buduje program
+    ./build_macos.sh 0.2.0    # wpisuje numer do package.json i buduje program
 
-- **0.1.0**: pierwsza wersja. Edycja bez podglądu obok, drzewko plików, konspekt, wyszukiwanie, eksport, sześć motywów, licznik słów, polski i angielski, znacznik poziomu przy nagłówkach 3–6.
+- **0.1.0**: pierwsza wersja. Edycja bez podglądu obok, drzewko plików, konspekt, wyszukiwanie, eksport, sześć motywów, licznik słów, polski i angielski, znacznik poziomu przy nagłówkach 3–6, dwuklik na belce rozszerza okno, program pamięta jego rozmiar.

@@ -4,9 +4,9 @@ set -u
 cd "$(dirname "$0")"
 APP="$PWD/build/Markpad.app/Contents/MacOS/Markpad"
 # never rebuild an app that exists: it may be the one in use
-[ -x "$APP" ] || ./build.sh || exit 1
+[ -x "$APP" ] || ./build_macos.sh || exit 1
 # a build older than its safeguards must not run
-[ "$APP" -nt app/TestGuard.swift ] || { echo "The app is older than app/TestGuard.swift: quit Markpad, then ./build.sh"; exit 1; }
+[ "$APP" -nt app/TestGuard.swift ] || { echo "The app is older than app/TestGuard.swift: quit Markpad, then ./build_macos.sh"; exit 1; }
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/markpad-test.XXXXXX") || exit 1
 # TMPDIR ends with "/", and a "//" in the path once took the whole Mac down (see app/TestGuard.swift)
 OUT=$(cd "$OUT" && pwd -P) || exit 1

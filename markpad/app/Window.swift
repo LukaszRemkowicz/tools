@@ -50,6 +50,59 @@ func imageLink(_ image: URL, from folder: URL?) -> String {
     return "![\(name)](\(path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path))"
 }
 
+/// The screen without the menu bar and the Dock. The self test must stay off the real one.
+func screenArea(_ window: NSWindow) -> NSRect {
+    uiTestFile == nil ? (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame : NSRect(x: -20000, y: -20000, width: 1512, height: 949)
+}
+
+/// A double click on the title bar or on the empty part of the strip fills the screen, or goes back.
+final class EditorWindow: NSWindow {
+    private var swallowing = false
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, event.clickCount == 2, isBar(event.locationInWindow) {
+            swallowing = true
+            return toggleFill()
+        }
+        // the title bar would act on the same double click once more
+        if event.type == .leftMouseUp, swallowing {
+            swallowing = false
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    private func isBar(_ point: NSPoint) -> Bool {
+        guard let hit = contentView?.superview?.hitTest(point) else { return false }
+        if hit === (windowController as? EditorWindowController)?.strip { return true }
+        return point.y > contentLayoutRect.maxY && (!(hit is NSControl) || hit is NSTextField)
+    }
+
+    func toggleFill() {
+        guard !styleMask.contains(.fullScreen) else { return }
+        let area = screenArea(self)
+        if abs(frame.width - area.width) > 2 || abs(frame.height - area.height) > 2 {
+            Prefs.smallFrame = frameDescriptor
+            setFrame(area, display: true, animate: true)
+        } else {
+            restore(Prefs.smallFrame, animate: true)
+        }
+    }
+
+    /// `saved`, or the size of a first launch; always wholly on the screen.
+    func restore(_ saved: String?, animate: Bool = false) {
+        var target = NSRect(x: 0, y: 0, width: 1100, height: 750)
+        let numbers = (saved ?? "").split(separator: " ").compactMap { Double($0) }
+        let area = screenArea(self)
+        if numbers.count >= 4 { target = NSRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) }
+        else { target.origin = NSPoint(x: area.midX - 550, y: area.midY - 375) }
+        target.size.width = min(target.width, area.width)
+        target.size.height = min(target.height, area.height)
+        target.origin.x = min(max(target.minX, area.minX), area.maxX - target.width)
+        target.origin.y = min(max(target.minY, area.minY), area.maxY - target.height)
+        setFrame(target, display: true, animate: animate)
+    }
+}
+
 final class EditorWindowController: NSWindowController, WKScriptMessageHandler, WKNavigationDelegate,
     NSWindowDelegate, NSSplitViewDelegate {
 
@@ -87,9 +140,9 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         web = EditorWebView(frame: NSRect(x: 0, y: 0, width: 830, height: 750), configuration: config)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 750),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 750),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
         super.init(window: window)
         config.userContentController.add(self, name: "markpad")
         web.navigationDelegate = self
@@ -152,8 +205,12 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         split.splitView.dividerStyle = .thin
 
         window.contentViewController = split
-        window.setContentSize(NSSize(width: 1100, height: 750))
-        window.center()
+        shouldCascadeWindows = false
+        window.restore(Prefs.windowFrame)
+        // a second window must not cover the first one exactly
+        if NSApp.windows.contains(where: { $0 !== window && $0 is EditorWindow && $0.isVisible && $0.frame == window.frame }) {
+            window.setFrameOrigin(NSPoint(x: window.frame.minX + 24, y: window.frame.minY - 24))
+        }
         window.isRestorable = false
         if uiTestFile != nil {
             hide(window)
@@ -173,7 +230,6 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         bigNote.layoutAttribute = .bottom
         bigNote.isHidden = true
         window.addTitlebarAccessoryViewController(bigNote)
-        windowFrameAutosaveName = uiTestFile == nil ? "MarkpadWindow" : ""
         split.view.layoutSubtreeIfNeeded()
         split.splitView.setPosition(Prefs.sidebarWidth, ofDividerAt: 0)
         sidebarItem.isCollapsed = Prefs.sidebarHidden
@@ -346,6 +402,19 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         guard let url = markdown?.fileURL else { return }
         Prefs.lastDocument = url.path
         sidebar.reveal(url)
+    }
+
+    func windowDidResize(_ notification: Notification) { rememberFrame() }
+    func windowDidMove(_ notification: Notification) { rememberFrame() }
+    private func rememberFrame() {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        Prefs.windowFrame = window.frameDescriptor
+    }
+
+    /// The Zoom command and the green button with Option do the same as the double click.
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        (window as? EditorWindow)?.toggleFill()
+        return false
     }
 
     func windowDidBecomeMain(_ notification: Notification) {

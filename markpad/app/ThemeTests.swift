@@ -109,6 +109,43 @@ private func languages(_ app: AppDelegate, _ wc: EditorWindowController, _ out: 
     check(wc.markdown?.file.text == text && wc.markdown?.isDocumentEdited == false, "the switch leaves the document alone")
 }
 
+/// A double click on the bar fills the screen and goes back; the next window opens as this one was left.
+@MainActor
+private func frames(_ wc: EditorWindowController, _ folder: URL) async {
+    guard let window = wc.window as? EditorWindow else { return check(false, "editor window") }
+    func click(_ point: NSPoint) async {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1) else { continue }
+            window.sendEvent(event)
+        }
+        await wait(0.3)
+    }
+    let area = screenArea(window), small = NSRect(x: area.minX + 100, y: area.minY + 60, width: 900, height: 640)
+    let bars = { [("title bar", NSPoint(x: window.frame.width / 2, y: window.frame.height - 5)),
+                  ("strip", wc.strip.convert(NSPoint(x: 20, y: 16), to: nil))] }
+    for n in 0..<2 {
+        window.setFrame(small, display: true)
+        await click(bars()[n].1)
+        check(window.frame == area && !window.styleMask.contains(.fullScreen), "double click on the \(bars()[n].0) fills the screen: \(window.frame)")
+        await click(bars()[n].1)
+        check(window.frame == small, "and another one goes back: \(window.frame)")
+    }
+    await click(wc.web.convert(NSPoint(x: 300, y: 200), to: nil))
+    check(window.frame == small, "a double click in the text changes nothing")
+    window.zoom(nil)
+    await wait(0.3)
+    check(window.frame == area, "the Zoom command does the same: \(window.frame)")
+    window.setFrame(small, display: true)
+    let next = await openDocument(folder.appendingPathComponent("okno.md"), "tekst\n")
+    check(next.window?.frame.size == small.size, "a new window has the last size: \(next.window?.frame ?? .zero)")
+    next.markdown?.close()
+    Prefs.windowFrame = "\(Int(area.minX) + 140) \(Int(area.minY) - 51) 1512 949 0 0 1512 949 "
+    window.restore(Prefs.windowFrame)
+    check(window.frame == area, "a saved frame off the screen comes back onto it: \(window.frame)")
+    window.setFrame(NSRect(x: area.minX, y: area.minY, width: 1100, height: 780), display: true)
+}
+
 func runThemeTest(_ file: URL) {
     Task { @MainActor in
         await themes(file.deletingLastPathComponent())
@@ -132,7 +169,7 @@ private func themes(_ folder: URL) async {
     guard let window = wc.window, let pane = wc.strip.superview else { return check(false, "window") }
     let buttons = [wc.plus, wc.appearanceButton, wc.sidebarButton, wc.outlineButton]
 
-    // the version, from package.json through build.sh
+    // the version, from package.json through build_macos.sh
     let known = Set(NSApp.windows.map(ObjectIdentifier.init))
     app.showAbout(nil)
     let about = NSApp.windows.first { !known.contains(ObjectIdentifier($0)) }
@@ -376,6 +413,8 @@ private func themes(_ folder: URL) async {
         """) as? String ?? "-"
     check(gaps.split(separator: " ").compactMap { Int($0) }.allSatisfy { (12...26).contains($0) } && gaps.split(separator: " ").count == 3, "space around headings: \(gaps)")
     tight.markdown?.close()
+
+    await frames(wc, folder)
 
     // two tabs: the title bar and the tab bar in a light and in the dark theme
     window.setContentSize(NSSize(width: 1100, height: 750))

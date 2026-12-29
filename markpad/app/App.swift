@@ -71,6 +71,15 @@ enum Prefs {
         get { get("typewriter") as? Bool ?? false }
         set { set(newValue, "typewriter") }
     }
+    /// The window as it was last left, and as it was before it filled the screen.
+    static var windowFrame: String? {
+        get { get("NSWindow Frame MarkpadWindow") as? String }
+        set { set(newValue, "NSWindow Frame MarkpadWindow") }
+    }
+    static var smallFrame: String? {
+        get { get("smallFrame") as? String }
+        set { set(newValue, "smallFrame") }
+    }
     static var lastDocument: String? {
         get { get("lastDocument") as? String }
         set { set(newValue, "lastDocument") }

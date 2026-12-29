@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds build/Markpad.app and its installer build/Markpad-VERSION.pkg, both signed. `./build.sh 0.2.0` sets that version first.
+# Builds build/Markpad.app and its installer build/Markpad-VERSION.pkg, both signed. `./build_macos.sh 0.2.0` sets that version first.
 # Env: SIGN_ID (default "Developer ID Application", "-" = ad-hoc, no installer), NOTARY_PROFILE (also has Apple notarize the .pkg).
 set -eu
 cd "$(dirname "$0")"

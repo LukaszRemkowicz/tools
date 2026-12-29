@@ -437,7 +437,8 @@ const polish = {
 const MENU_KEYS = new Set(['Mod-/', 'Mod-i', 'Shift-Mod-l', 'Mod-Shift-l']);
 
 function start() {
-  const post = (message) => window.webkit?.messageHandlers.markpad.postMessage(message);
+  // WebKit on the Mac; the page around the editor on Windows and Linux
+  const post = (message) => (window.webkit?.messageHandlers.markpad ?? window.parent.markpadHost)?.postMessage(message);
   const mode = new Compartment(), extra = new Compartment();
   let modes = {};
   const base = document.head.appendChild(document.createElement('base'));
