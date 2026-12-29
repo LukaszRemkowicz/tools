@@ -26,6 +26,14 @@ func findPandoc() -> String? {
     ([Prefs.text("pandocPath")] + pandocCandidates).first { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) }
 }
 
+/// Where the save window of an export starts.
+func exportFolder(beside document: URL?) -> URL? {
+    if Prefs.text("exportFolder") == "last", let last = Prefs.exportFolder, FileManager.default.fileExists(atPath: last) {
+        return URL(fileURLWithPath: last)
+    }
+    return document?.deletingLastPathComponent()
+}
+
 /// The self test replaces this, so Finder is never opened.
 var revealFile: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
@@ -242,10 +250,7 @@ extension EditorWindowController {
         guard let kind = ExportKind(rawValue: sender.representedObject as? String ?? ""), let window else { return }
         let panel = NSSavePanel()
         let source = markdown?.fileURL
-        panel.directoryURL = source?.deletingLastPathComponent()
-        if Prefs.text("exportFolder") == "last", let last = Prefs.exportFolder, FileManager.default.fileExists(atPath: last) {
-            panel.directoryURL = URL(fileURLWithPath: last)
-        }
+        panel.directoryURL = exportFolder(beside: source)
         panel.nameFieldStringValue = (source?.deletingPathExtension().lastPathComponent ?? L("Dokument", "Document")) + "." + kind.ext
         if let type = UTType(filenameExtension: kind.ext) { panel.allowedContentTypes = [type] }
         panel.beginSheetModal(for: window) { response in

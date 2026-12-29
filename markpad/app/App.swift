@@ -98,8 +98,10 @@ var systemIsDark: () -> Bool = { UserDefaults.standard.string(forKey: "AppleInte
 
 /// The self test's files stay out of "recent documents", and so does everything when the user wants no such list.
 final class DocumentController: NSDocumentController {
+    static var testNoted: [URL] = []
     override func noteNewRecentDocumentURL(_ url: URL) {
-        if uiTestFile == nil && Prefs.flag("keepRecent") { super.noteNewRecentDocumentURL(url) }
+        guard Prefs.flag("keepRecent") else { return }
+        if uiTestFile == nil { super.noteNewRecentDocumentURL(url) } else { Self.testNoted.append(url) }
     }
 }
 
@@ -131,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let file = uiTestFile { args.contains("--repairs") || args.contains("--child") ? runRepairTest(file) : args.contains("--themes") ? runThemeTest(file) : args.contains("--options") ? runOptionTest(file) : runUITest(file) } else { NSApp.activate(ignoringOtherApps: true) }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { uiTestFile == nil && Prefs.flag("quitLast") }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { Prefs.flag("quitLast") }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { uiTestFile == nil }
 

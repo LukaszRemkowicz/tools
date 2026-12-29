@@ -186,6 +186,55 @@ private func options(_ folder: URL) async {
     await useSetting("copyMarkdown", true)
     check(await until { text() == optionDocument }, "typing tests leave nothing behind")
 
+    // with nothing selected
+    func bare(_ kind: String) async -> String {
+        await ask("""
+            const v = window.markpad.view, before = v.state.doc.toString();
+            v.dispatch({ selection: { anchor: before.indexOf('Trzeci') + 2 } });
+            const data = new DataTransfer();
+            v.contentDOM.dispatchEvent(new ClipboardEvent('\(kind)', { clipboardData: data, bubbles: true, cancelable: true }));
+            const gone = before.length - v.state.doc.length;
+            if (gone) window.markpad.cmd('undo');
+            return JSON.stringify(data.getData('text/plain')) + gone;
+            """)
+    }
+    let nothing = await bare("copy") + bare("cut")
+    await useSetting("copyLine", true)
+    let line = await bare("copy") + bare("cut")
+    check(nothing == "\"\"0\"\"0" && line.contains("### Trzeci") && !line.hasSuffix("0"), "copying and cutting a whole line: \(nothing) \(line)")
+    await useSetting("copyLine", false)
+
+    // Tab in code
+    let tabbed = """
+        const v = window.markpad.view, at = v.state.doc.toString().indexOf('const pierwszy');
+        v.focus();
+        v.dispatch({ selection: { anchor: at } });
+        v.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', keyCode: 9, bubbles: true, cancelable: true }));
+        const got = v.state.doc.toString().indexOf('const pierwszy') - at;
+        window.markpad.cmd('undo');
+        return got;
+        """
+    let two = await ask(tabbed)
+    await useSetting("codeIndent", 2)
+    got = await ask(tabbed)
+    check(two == "2" && got == "8", "Tab in code: \(two), \(got)")
+
+    // diagrams
+    let diagram = """
+        const v = window.markpad.view, end = v.state.doc.length;
+        v.dispatch({ changes: { from: end, insert: '\\n\\n```mermaid\\ngraph TD; A-->B\\n```\\n' }, selection: { anchor: 0 } });
+        v.scrollDOM.scrollTop = 1e6;
+        let found = false;
+        for (let i = 0; i < 40 && !found; i++) { await new Promise((r) => setTimeout(r, 100)); found = !!document.querySelector('.cm-rendered-mermaid svg'); }
+        window.markpad.cmd('undo');
+        return found;
+        """
+    let drawn = await js(wc, diagram) as? Bool
+    await useSetting("mermaid", false)
+    let left = await js(wc, diagram) as? Bool
+    check(drawn == true && left == false, "diagrams are drawn, or left as code: \(drawn ?? false) \(left ?? true)")
+    check(await until { text() == optionDocument }, "the document is as it was")
+
     // lists, headings, code
     await useSetting("headingStyle", 1)
     await useSetting("bullet", 1)
@@ -246,9 +295,27 @@ private func options(_ folder: URL) async {
     check(got.hasPrefix("[zrzuty](./zrzuty"), "so can a folder: \(got)")
 
     // the counter, the outline, zoom
-    let words = wc.statsMenu().items.first { $0.title.hasPrefix("Czas") }?.title
+    func readingTime() -> String { wc.statsMenu().items.first { $0.title.hasPrefix("Czas") }?.title ?? "-" }
+    _ = await js(wc, "const v = window.markpad.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\\n\\n' + 'słowo '.repeat(500) } })")
+    _ = await until { readingTime() == "Czas czytania: 2 min" }
+    let usual = readingTime()
     await useSetting("readingSpeed", 100)
-    check(words == "Czas czytania: < 1 min" && wc.statsMenu().items.first { $0.title.hasPrefix("Czas") }?.title == "Czas czytania: < 1 min", "reading time: \(words ?? "-")")
+    check(usual == "Czas czytania: 2 min" && readingTime() == "Czas czytania: 6 min", "reading time follows the speed: \(usual), \(readingTime())")
+    _ = await js(wc, "window.markpad.cmd('undo')")
+    _ = await until { text() == optionDocument }
+    await useSetting("wordCount", false)
+    let without = wc.counter.isHidden
+    await useSetting("wordCount", true)
+    check(without && !wc.counter.isHidden, "the counter goes away and comes back")
+
+    // the tree
+    let node = Node(url: folder, name: "t", isDir: true)
+    node.load()
+    let onlyMarkdown = node.shown.contains { $0.name == "pic.png" }
+    await useSetting("markdownOnly", false)
+    node.filter()
+    check(!onlyMarkdown && node.shown.contains { $0.name == "pic.png" }, "the tree shows other files when asked")
+    await useSetting("markdownOnly", true)
     wc.showOutline(nil)
     await useSetting("foldOutline", true)
     await wait(0.3)
@@ -301,6 +368,22 @@ private func options(_ folder: URL) async {
     check(findPandoc() == tool.path, "the chosen pandoc comes first")
     await wait(0.3)
     save(try? await app.settings.web?.takeSnapshot(configuration: nil), out.appendingPathComponent("settings-options.png"))
+
+    // the export's folder, recent files, quitting
+    let document = folder.appendingPathComponent("opcje.md")
+    Prefs.exportFolder = pictures.path
+    let beside = exportFolder(beside: document)?.lastPathComponent
+    await useSetting("exportFolder", 1)
+    check(beside == folder.lastPathComponent && exportFolder(beside: document)?.lastPathComponent == "zrzuty", "an export starts beside the document or where the last one went")
+    DocumentController.testNoted = []
+    NSDocumentController.shared.noteNewRecentDocumentURL(document)
+    await useSetting("keepRecent", false)
+    NSDocumentController.shared.noteNewRecentDocumentURL(document)
+    check(DocumentController.testNoted == [document], "recent files are noted only when wanted")
+    let stays = app.applicationShouldTerminateAfterLastWindowClosed(NSApp)
+    await useSetting("quitLast", true)
+    check(!stays && app.applicationShouldTerminateAfterLastWindowClosed(NSApp), "the last window can quit the program")
+    await useSetting("quitLast", false)
 
     // new documents
     let new = MarkdownDocument()
