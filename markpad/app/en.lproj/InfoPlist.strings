@@ -1,0 +1,5 @@
+NSHumanReadableCopyright = "Developer: Lukasz Remkowicz";
+NSDesktopFolderUsageDescription = "Markpad opens and saves your Markdown files.";
+NSDocumentsFolderUsageDescription = "Markpad opens and saves your Markdown files.";
+NSDownloadsFolderUsageDescription = "Markpad opens and saves your Markdown files.";
+NSRemovableVolumesUsageDescription = "Markpad opens and saves your Markdown files.";

@@ -1,0 +1,55 @@
+#!/bin/sh
+# Builds build/Markpad.app and its installer build/Markpad-VERSION.pkg, both signed. `./build.sh 0.2.0` sets that version first.
+# Env: SIGN_ID (default "Developer ID Application", "-" = ad-hoc, no installer), NOTARY_PROFILE (also has Apple notarize the .pkg).
+set -eu
+cd "$(dirname "$0")"
+APP=build/Markpad.app
+if pgrep -f "$PWD/$APP/Contents/MacOS/Markpad" > /dev/null; then echo "Markpad jest otwarty: zamknij go i uruchom ponownie." >&2; exit 1; fi
+[ $# -eq 0 ] || (cd web && npm version "$1" --no-git-tag-version --allow-same-version)
+VERSION=$(node -p 'require("./web/package.json").version')   # single source: package.json
+[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --legacy-peer-deps)
+(cd web && node build.mjs)
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp -R web/dist "$APP/Contents/Resources/web"
+cp app/Info.plist "$APP/Contents/Info.plist"
+mkdir "$APP/Contents/Resources/pl.lproj"   # Polish is in Info.plist and in the code
+cp -R app/en.lproj "$APP/Contents/Resources/"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
+cp app/Markpad.icns "$APP/Contents/Resources/"
+swiftc -O -swift-version 5 -target arm64-apple-macos15.0 app/*.swift -o "$APP/Contents/MacOS/Markpad"
+
+ID="${SIGN_ID:-Developer ID Application}"
+if [ "$ID" = "-" ] || ! security find-identity -v -p codesigning | grep -q "$ID"; then
+    codesign --force -s - "$APP"
+    echo "Gotowe: $PWD/$APP $VERSION (bez certyfikatu, więc bez instalatora)"
+    exit 0
+fi
+codesign --force --options runtime --timestamp -s "$ID" "$APP"
+codesign --verify --strict "$APP"
+
+# the installer, as for Starligner: into /Applications, never over a copy found elsewhere, refused while Markpad runs
+PKG="build/Markpad-$VERSION.pkg"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+mkdir "$TMP/root"
+ditto "$APP" "$TMP/root/Markpad.app"
+pkgbuild --quiet --analyze --root "$TMP/root" "$TMP/component.plist"
+plutil -replace 0.BundleIsRelocatable -bool NO "$TMP/component.plist"
+pkgbuild --quiet --root "$TMP/root" --component-plist "$TMP/component.plist" --install-location /Applications \
+    --identifier local.markpad --version "$VERSION" "$TMP/component.pkg"
+sed "s|@VERSION@|$VERSION|g" app/distribution.xml > "$TMP/distribution.xml"
+productbuild --quiet --distribution "$TMP/distribution.xml" --package-path "$TMP" \
+    --sign "${SIGN_PKG:-Developer ID Installer}" --timestamp "$PKG"
+
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+    xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait | tee "$TMP/notary.txt"
+    grep -q 'status: Accepted' "$TMP/notary.txt" || { echo "notarization not accepted; see xcrun notarytool log <id>" >&2; exit 1; }
+    for i in 1 2 3 4 5; do   # the ticket can take a while to appear
+        xcrun stapler staple "$PKG" && break
+        [ "$i" = 5 ] && exit 1
+        sleep 30
+    done
+fi
+echo "Gotowe: $PWD/$APP $VERSION i $PWD/$PKG"

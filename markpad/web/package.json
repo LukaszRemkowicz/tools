@@ -1,0 +1,38 @@
+{
+  "name": "markpad-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@atomic-editor/editor": "0.6.2",
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@fontsource/lato": "6.0.1",
+    "@fontsource/merriweather": "6.0.1",
+    "@fontsource/open-sans": "5.3.1",
+    "@fontsource/vollkorn": "6.0.1",
+    "@lezer/common": "1.5.7",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/markdown": "1.8.3",
+    "@prosemark/core": "0.0.11",
+    "katex": "0.19.1",
+    "marked": "18.4.2",
+    "marked-alert": "2.1.2",
+    "marked-footnote": "1.4.0",
+    "mermaid": "12.4.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
