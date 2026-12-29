@@ -90,7 +90,7 @@ export function menuTemplate(act, settings, theme) {
       toggle(L('Tryb maszyny do pisania', 'Typewriter Mode'), 'typewriter', 'F9'), sep,
       view(L('Panel boczny', 'Sidebar'), 'sidebar', 'Ctrl+Shift+L'),
       view(L('Pliki', 'Files'), 'files', 'Ctrl+Shift+3'),
-      view(L('Konspekt', 'Outline'), 'outline', 'Ctrl+Shift+1'),
+      view(L('Spis treści', 'Outline'), 'outline', 'Ctrl+Shift+1'),
       toggle(L('Pokaż ukryte pliki', 'Show Hidden Files'), 'showHidden', 'Ctrl+Shift+.'),
       toggle(L('Licznik słów', 'Word Count'), 'wordCount'), sep,
       item(L('Powiększ', 'Zoom In'), () => act.set('zoom', settings.zoom * 1.1), 'Ctrl+='),

@@ -126,18 +126,18 @@ function labels() {
   name('plus', L('Nowy dokument (Ctrl+N)', 'New document (Ctrl+N)'));
   name('appearance', L('Wygląd', 'Appearance'));
   name('sidebarButton', L('Pokaż lub ukryj panel boczny (Ctrl+Shift+L)', 'Show or hide the sidebar (Ctrl+Shift+L)'));
-  name('outlineButton', L('Konspekt (Ctrl+Shift+1)', 'Outline (Ctrl+Shift+1)'));
+  name('outlineButton', L('Spis treści (Ctrl+Shift+1)', 'Outline (Ctrl+Shift+1)'));
   name('language', L('Język', 'Language'));
   $('counter').title = L('Statystyki dokumentu', 'Document statistics');
   $('big').textContent = L('Duży dokument (ponad 1 000 000 znaków): tryb źródłowy, bez podglądu, żeby edycja nie zwalniała.',
     'Large document (over 1,000,000 characters): source mode, without the preview, to keep editing fast.');
-  [L('Pliki', 'Files'), L('Konspekt', 'Outline'), L('Szukaj', 'Search')].forEach((text, n) => { document.querySelector(`[data-tab="${n}"]`).textContent = text; });
+  [L('Pliki', 'Files'), L('Spis treści', 'Outline'), L('Szukaj', 'Search')].forEach((text, n) => { document.querySelector(`[data-tab="${n}"]`).textContent = text; });
   $('markdownOnly').nextElementSibling.textContent = L('Tylko .md', '.md only');
   $('showHidden').nextElementSibling.textContent = L('Ukryte', 'Hidden');
   $('query').ariaLabel = L('Szukaj', 'Search');
   $('query').placeholder = L('Szukaj i naciśnij Enter', 'Search, then press Enter');
   nameScope();
-  if (!searching) $('status').textContent = '';
+  showStatus();
   settingsLabels();
 }
 
@@ -268,7 +268,14 @@ function showOutline(items) {
 
 // ---- search ----
 
-let scope = '', searchId = 0, searching = false, found = 0;
+let scope = '', searchId = 0, searching = false, found = 0, result = null;
+
+/** Said again in the other language after a switch. */
+function showStatus() {
+  $('status').textContent = searching ? L('Szukam…', 'Searching…') : !result ? ''
+    : result.capped ? L('Pierwsze 500 dopasowań, zawęź wyszukiwanie', 'First 500 matches, narrow your search')
+      : result.empty ? L('Brak wyników', 'No results') : L(`Dopasowania: ${found}`, `Matches: ${found}`);
+}
 const base = (p) => p.split(ui.sep).filter(Boolean).pop() ?? p;
 const parent = (p) => p.slice(0, Math.max(p.lastIndexOf(ui.sep), p.indexOf(ui.sep) + 1));
 
@@ -295,7 +302,8 @@ function startSearch(query) {
   searching = !!query;
   found = 0;
   $('hits').replaceChildren();
-  $('status').textContent = query ? L('Szukam…', 'Searching…') : '';
+  result = null;
+  showStatus();
   if (scope) api.search(++searchId, scope, query);
 }
 
@@ -401,8 +409,8 @@ api.onMessage((m) => {
   else if (m.type === 'hits' && m.id === searchId) addHits(m.hits);
   else if (m.type === 'searched' && m.id === searchId) {
     searching = false;
-    $('status').textContent = m.capped ? L('Pierwsze 500 dopasowań, zawęź wyszukiwanie', 'First 500 matches, narrow your search')
-      : !$('hits').childElementCount ? L('Brak wyników', 'No results') : L(`Dopasowania: ${found}`, `Matches: ${found}`);
+    result = { capped: m.capped, empty: !$('hits').childElementCount };
+    showStatus();
   }
 });
 

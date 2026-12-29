@@ -1,14 +1,14 @@
 // Markpad for Windows and Linux: one window per document, the Mac app's editor inside.
-import { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, nativeTheme, screen, session } from 'electron';
+import { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, nativeTheme, screen, session, powerMonitor, nativeImage } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { decode, encode, atomicWrite, realTarget } from './src/files.js';
+import { decode, encode, atomicWrite, realTarget, within } from './src/files.js';
 import { openSettings } from './src/settings.js';
-import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, isMarkdown, IMAGES } from './src/paths.js';
+import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, IMAGES } from './src/paths.js';
 import { searchFolder, byName } from './src/search.js';
-import { KINDS, pages, PAGE_CSP, exportDocument, printHTML } from './src/export.js';
+import { KINDS, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
 import { menuTemplate, themeItems, statsItems, editItems } from './src/menu.js';
 import { L, setEnglish } from './shell/i18n.js';
 
@@ -23,6 +23,9 @@ const version = app.isPackaged ? app.getVersion()
 const SHELL = 'markpad://app/shell/index.html';
 
 app.setName('Markpad');
+app.commandLine.appendSwitch('disable-checker-imaging'); // big pictures are drawn with the page, not a moment later: the PNG export needs them
+const appIcon = () => nativeImage.createFromPath(app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(here, '..', 'assets', 'icon.png'))
+  .resize({ width: 64, height: 64, quality: 'best' });
 let testHome = null;
 if (hidden) {
   // the tests never touch the user's settings, and never show anything
@@ -66,8 +69,12 @@ const same = (a, b) => {
   return process.platform === 'linux' ? x === y : x.toLowerCase() === y.toLowerCase();
 };
 const holding = (file) => [...docs].find((d) => d.path && same(d.path, file));
-const shares = () => [...docs].map((d) => (d.path ? shareOf(d.path) : '')).filter(Boolean);
-const stamp = (file) => { try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } };
+/** Network shares the user has opened or dropped something from; a link in a document adds none. */
+const trusted = new Set();
+const trust = (file) => { const share = shareOf(file); if (share) trusted.add(share); };
+const shares = () => [...trusted, ...[...docs].map((d) => (d.path ? shareOf(d.path) : '')).filter(Boolean)];
+const mark = (s) => `${s.mtimeMs}:${s.size}`;
+const stamp = (file) => { try { return mark(fs.statSync(file)); } catch { return ''; } };
 const readIfThere = (file) => { try { return fs.readFileSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 const showError = (d, message, error) => ui.box(d?.win, { type: 'error', message, detail: error?.detail ?? error?.message ?? '', buttons: ['OK'] });
 
@@ -82,17 +89,15 @@ function queue(d, task) {
 }
 
 const inPage = (d, script) => d.win.webContents.executeJavaScript(script);
-const lock = async (d, on) => { if (d.ready && !d.win.isDestroyed()) await inPage(d, `window.shell.lock(${!!on})`).catch(() => {}); };
+// a hung page must not hold up the question that follows
+const lock = async (d, on) => { if (d.ready && !d.win.isDestroyed()) await within(inPage(d, `window.shell.lock(${!!on})`), 3000).catch(() => {}); };
+const renderHTML = (d, options) => within(inPage(d, `window.shell.exportHTML(${JSON.stringify(options)})`), 60_000, tooSlow());
 
 /** The text of the page itself: the last keystroke must never be lost. */
 async function pull(d) {
   if (!d.ready) return;
-  let timer;
-  const got = await Promise.race([
-    inPage(d, 'window.shell.text()'),
-    new Promise((done) => { timer = setTimeout(done, 3000, null); }), // a hung page: the last text received stands
-  ]).catch(() => null);
-  clearTimeout(timer);
+  // a hung page: the last text received stands
+  const got = await within(inPage(d, 'window.shell.text()'), 3000).catch(() => null);
   if (got && got.id === d.id) d.text = got.text;
   retitle(d);
 }
@@ -178,8 +183,12 @@ function createWindow() {
     e.preventDefault();
     closeDocument(d);
   });
-  // Windows: logging off must not throw unsaved text away
-  win.on('query-session-end', (e) => { if (dirty(d)) e.preventDefault(); });
+  // Windows: logging off must not throw unsaved text away; it is held back and the usual question asked
+  win.on('query-session-end', (e) => {
+    if (quitting || !(dirty(d) || d.busy)) return;
+    e.preventDefault();
+    app.quit();
+  });
   win.on('closed', () => { clearTimeout(timer); docs.delete(d); if (lastUsed === d) lastUsed = [...docs].at(-1) ?? null; });
   win.webContents.on('render-process-gone', () => { d.ready = false; if (!win.isDestroyed()) win.loadURL(SHELL); });
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(settings.values.zoom));
@@ -308,6 +317,7 @@ async function move(d, title) {
 
 async function documentCommand(name, d) {
   if (!d) return false;
+  if (name === 'print') return print(d);
   return queue(d, async () => {
     if (name === 'save') return save(d);
     if (name === 'saveAs') return save(d, true);
@@ -324,12 +334,22 @@ async function documentCommand(name, d) {
         buttons: [L('Przywróć', 'Revert'), L('Anuluj', 'Cancel')], cancelId: 1,
       }) !== 0) return false;
       reload(d, fs.readFileSync(d.path));
-    } else if (name === 'print') {
-      const options = { styled: true, linkBase: pathToFileURL(folderOf(d) + path.sep).href };
-      await ui.print(await inPage(d, `window.shell.exportHTML(${JSON.stringify(options)})`), folderOf(d));
     }
     return true;
   });
+}
+
+async function print(d) {
+  let html;
+  const ok = await queue(d, async () => {
+    await pull(d);
+    html = await renderHTML(d, { styled: true, linkBase: pathToFileURL(folderOf(d) + path.sep).href });
+    return true;
+  });
+  if (!ok) return false;
+  // outside the queue: the print dialog may stay open while the document is saved or closed
+  await ui.print(html, folderOf(d)).catch((error) => showError(d, L('Nie udało się wydrukować dokumentu.', 'The document could not be printed.'), error));
+  return true;
 }
 
 async function exportTo(kind, d, destination) {
@@ -340,7 +360,7 @@ async function exportTo(kind, d, destination) {
       if (!file) return false;
       await exportDocument({
         kind, destination: file, source: d.path, text: d.text, home: os.homedir(),
-        renderHTML: (options) => inPage(d, `window.shell.exportHTML(${JSON.stringify(options)})`),
+        renderHTML: (options) => renderHTML(d, options),
       });
       if (settings.values.revealExport) ui.reveal(file);
       send(d, { type: 'refresh' });
@@ -355,24 +375,33 @@ async function exportTo(kind, d, destination) {
 /** Into `from`'s window after its question, or into a new window (an empty one is reused). */
 async function openPath(file, { from = null, line = null, newWindow = false } = {}) {
   file = path.resolve(file);
-  const other = holding(file);
-  if (other) {
-    ui.present(other.win);
-    if (line) send(other, { type: 'goto', line });
+  trust(file);
+  const already = () => {
+    const other = holding(file);
+    if (other) {
+      ui.present(other.win);
+      if (line) send(other, { type: 'goto', line });
+    }
     return other;
-  }
+  };
+  const open = already();
+  if (open) return open;
   let data, content;
-  try {
-    data = fs.readFileSync(file);
-    content = decode(data);
-  } catch (error) {
-    let d = from ?? lastUsed;
-    if (!d) { d = createWindow(); load(d); }
-    ui.present(d.win);
-    await showError(d, error.detail ? error.message : L('Nie udało się otworzyć pliku.', 'The file could not be opened.'), error);
-    if (from?.path) moved(from);
-    return null;
-  }
+  const read = async () => {
+    try {
+      data = fs.readFileSync(file);
+      content = decode(data);
+      return true;
+    } catch (error) {
+      let d = from ?? lastUsed;
+      if (!d) { d = createWindow(); load(d); }
+      ui.present(d.win);
+      await showError(d, error.detail ? error.message : L('Nie udało się otworzyć pliku.', 'The file could not be opened.'), error);
+      if (from?.path) moved(from);
+      return false;
+    }
+  };
+  if (!await read()) return null;
   if (newWindow || !from) {
     const d = [from, lastUsed, ...docs].find((x) => x && untouched(x)) ?? createWindow();
     d.line = line;
@@ -385,6 +414,13 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
       if (from.path) moved(from); // the tree goes back to the open file
       return null;
     }
+    // the question may have taken long: someone else may hold the file now, and it may have changed
+    const other = already();
+    if (other || !await read()) {
+      await lock(from, false);
+      if (from.path) moved(from);
+      return other ?? null;
+    }
     from.line = line;
     place(from, file, data, content);
     return from;
@@ -393,14 +429,18 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
 
 /** Reload after an outside change, only while there is nothing of ours to lose; otherwise saving asks. */
 async function checkDisk(d) {
-  if (!d.path || d.busy || !d.ready) return;
-  const now = stamp(d.path);
-  if (!now || now === d.stamp) return;
+  if (!d.path || d.busy || !d.ready || d.checking) return;
+  const file = d.path;
+  d.checking = true; // a network drive may take longer than the second between checks
+  const now = await fs.promises.stat(file).then(mark, () => '');
+  d.checking = false;
+  if (!now || now === d.stamp || d.path !== file || d.busy) return;
   await queue(d, async () => {
     d.stamp = now;
     let data;
     try { data = fs.readFileSync(d.path); } catch { return; }
-    if (d.disk && data.equals(d.disk)) return;
+    // unsaved text stays as it is, and the page is not touched
+    if ((d.disk && data.equals(d.disk)) || dirty(d)) return;
     await lock(d, true);
     await pull(d);
     if (!dirty(d)) {
@@ -418,7 +458,11 @@ async function trash(d, target) {
   // open documents under it are saved (or asked about) first
   const held = [];
   const release = async () => { for (const x of held) await lock(x, false); };
-  for (const x of [...docs].filter((o) => o.path && (o.path === target || o.path.startsWith(target + path.sep)))) {
+  const fold = (p) => (process.platform === 'linux' ? p : p.toLowerCase());
+  const under = (file, folder) => fold(file) === fold(folder) || fold(file).startsWith(fold(folder) + path.sep);
+  // by name and by where the name leads; the target itself is not followed, only its folder
+  const real = path.join(realTarget(path.dirname(target)), path.basename(target));
+  for (const x of [...docs].filter((o) => o.path && (under(o.path, target) || under(realTarget(o.path), real)))) {
     if (!await queue(x, () => confirmClose(x))) { await release(); return false; }
     held.push(x);
   }
@@ -437,6 +481,9 @@ async function trash(d, target) {
 async function create(d, kind, folder, name) {
   if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) return ui.beep();
   if (kind === 'file' && !isMarkdown(name)) name += '.md';
+  if (badName(name)) {
+    return showError(d, L(`Nazwa „${name}” nie może być użyta w Windows.`, `“${name}” cannot be used as a name on Windows.`));
+  }
   const target = path.join(folder, name);
   try {
     if (kind === 'file') fs.writeFileSync(target, '', { flag: 'wx' });
@@ -458,6 +505,7 @@ async function follow(d, href) {
 }
 
 async function drop(d, paths) {
+  paths.forEach(trust); // the user's own hand
   const images = [];
   for (const file of paths) {
     let info;
@@ -550,8 +598,11 @@ const actions = {
   maximize: (win) => { const d = current(win); if (d) d.win.isMaximized() ? d.win.unmaximize() : d.win.maximize(); },
   quit: () => app.quit(),
   about: (win) => ui.box(current(win)?.win, {
-    type: 'info', title: L('O programie Markpad', 'About Markpad'), message: 'Markpad',
-    detail: `${version}\n${L('Programista', 'Developer')}: Lukasz Remkowicz`, buttons: ['OK'],
+    type: 'info', title: L('O programie Markpad', 'About Markpad'), message: 'Markpad', icon: appIcon(),
+    detail: L(
+      `Edytor plików Markdown. Znaczniki znikają podczas pisania, więc od razu widzisz gotowy dokument: nagłówki, listy, tabele i wzory.\n\nPo lewej masz swoje foldery i spis treści, a tekst zapiszesz też jako PDF, HTML albo obraz.\n\nWersja ${version}\nProgramista: Lukasz Remkowicz`,
+      `An editor for Markdown files. The markup disappears as you type, so you see the finished document: headings, lists, tables and formulas.\n\nYour folders and the outline are on the left, and you can also save the text as PDF, HTML or an image.\n\nVersion ${version}\nDeveloper: Lukasz Remkowicz`),
+    buttons: ['OK'],
   }),
 };
 
@@ -588,7 +639,8 @@ function listen() {
     else if (fs.existsSync(file)) ui.reveal(file);
   });
   handle('drop', async (d, paths) => {
-    if (!Array.isArray(paths) || !paths.every(isPath)) return false;
+    // the user's own drop may come from any share
+    if (!Array.isArray(paths) || !paths.every((p) => isString(p) && path.isAbsolute(p))) return false;
     await drop(d, paths);
     return true;
   });
@@ -649,11 +701,14 @@ app.on('before-quit', (e) => {
   if (asking) return;
   asking = true;
   (async () => {
-    const held = [];
-    for (const d of [...docs]) {
-      if (await queue(d, () => confirmClose(d))) held.push(d);
+    // again until every window there is now has been asked about what it holds now
+    const answered = new Map();
+    const holds = (d) => `${d.id}:${d.text}`;
+    let d;
+    while ((d = [...docs].find((x) => answered.get(x) !== holds(x)))) {
+      if (await queue(d, () => confirmClose(d))) answered.set(d, holds(d));
       else if (!d.win.isDestroyed()) {
-        for (const h of held) await lock(h, false);
+        for (const h of answered.keys()) await lock(h, false);
         asking = false;
         return;
       }
@@ -671,8 +726,8 @@ function start() {
   setEnglish(settings.values.english);
   protocol.handle('markpad', (request) => {
     const url = new URL(request.url);
-    if (url.host === 'app' && url.pathname.startsWith('/export/')) {
-      const html = pages.get(url.pathname.slice('/export/'.length));
+    if (url.host === 'export') {
+      const html = pages.get(url.pathname.slice(1));
       return html === undefined ? new Response(null, { status: 404 })
         : new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': PAGE_CSP } });
     }
@@ -687,6 +742,13 @@ function start() {
   listen();
   buildMenu();
   nativeTheme.on('updated', refreshUI);
+  // Linux, logging out or `kill`: the same way out as Quit, so the question is asked
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => app.quit());
+  powerMonitor.on('shutdown', (e) => {
+    if (![...docs].some((d) => dirty(d) || d.busy)) return;
+    e.preventDefault();
+    app.quit();
+  });
   // shortcut: polls open files once a second, use fs.watch if hundreds of documents are open
   setInterval(() => docs.forEach(checkDisk), 1000);
 

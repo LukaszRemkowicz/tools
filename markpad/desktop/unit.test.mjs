@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decode, encode, atomicWrite } from './src/files.js';
+import { decode, encode, atomicWrite, within } from './src/files.js';
 import { openSettings, DEFAULTS } from './src/settings.js';
-import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf } from './src/paths.js';
+import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf, reachable, fileOfURL, badName } from './src/paths.js';
+import { EditorState } from '../web/node_modules/@codemirror/state/dist/index.js';
+import { keymap } from '../web/node_modules/@codemirror/view/dist/index.js';
+import { liveBlocks } from '../web/live.js';
 import { searchFolder, find, SEARCH_LIMIT } from './src/search.js';
 import { statLabel, statValue } from './shell/stats.js';
 import { setEnglish } from './shell/i18n.js';
@@ -170,6 +173,52 @@ test('menu: no AltGr shortcuts, none used twice', () => {
   assert.ok(seen.length > 30);
   assert.equal(new Set(seen).size, seen.length);
   assert.deepEqual(seen.filter((a) => /Ctrl.*Alt|Alt.*Ctrl/.test(a)), []);
+});
+
+test('emacs keys are the Mac\'s only; elsewhere Ctrl+K is never a delete', () => {
+  const bindings = EditorState.create({ extensions: liveBlocks }).facet(keymap).flat();
+  for (const platform of ['win', 'linux']) {
+    const keys = bindings.map((b) => b[platform] ?? b.key).filter(Boolean);
+    assert.deepEqual(keys.filter((k) => /^Ctrl-(Alt-)?[a-z]$/.test(k)), [], platform);
+    assert.ok(keys.includes('Ctrl-Backspace') && keys.includes('Ctrl-Delete'));
+  }
+  assert.ok(bindings.some((b) => b.mac === 'Ctrl-k'));
+});
+
+test('network shares: images resolve, inserted links come back, only known shares', () => {
+  const w = path.win32;
+  const image = '\\\\srv\\share\\img\\a b.png';
+  const link = imageLink(image, null, w);
+  assert.equal(link, '![a b](/.//srv/share/img/a%20b.png)');
+  // what the page asks for, from a document on a local drive and from one on the share
+  for (const base of ['markpad://file/C:/d/', markpadURL('\\\\srv\\share\\doc', w)]) {
+    const url = new URL(link.slice(link.indexOf('(') + 1, -1), base);
+    assert.equal(url.host, 'file');
+    assert.equal(w.normalize(fileOfURL(decodeURIComponent(url.pathname), w)), image);
+  }
+  assert.equal(imageLink(image, '\\\\srv\\share\\doc', w), '![a b](../img/a%20b.png)');
+  assert.equal(new URL('x.png', markpadURL('\\\\srv\\share\\doc', w)).pathname, '//srv/share/doc/x.png');
+  assert.equal(fileOfURL('/C:/x.png', w), 'C:/x.png');
+  assert.equal(reachable(image, [], w), false);
+  assert.equal(reachable(image, [shareOf(image, w)], w), true);
+  assert.equal(reachable('//other/share/x.png', [shareOf(image, w)], w), false);
+});
+
+test('names Windows cannot keep', () => {
+  for (const name of ['a<b', 'a:b', 'a|b', 'a?', 'a*', 'x.', 'x ', 'CON', 'nul.md', 'Com1', 'lpt9.txt']) assert.ok(badName(name, 'win32'), name);
+  for (const name of ['a.md', 'console.md', 'com10', 'Zażółć (1).md']) assert.ok(!badName(name, 'win32'), name);
+  assert.ok(!badName('a:b', 'linux'));
+});
+
+test('a page that does not answer is given up on', async () => {
+  await assert.rejects(within(new Promise(() => {}), 10, new Error('slow')), /slow/);
+  assert.equal(await within(Promise.resolve(1), 10), 1);
+});
+
+test('the installer never kills a running program', () => {
+  const script = fs.readFileSync(new URL('installer.nsh', import.meta.url), 'utf8');
+  assert.ok(script.startsWith('\uFEFF') && script.includes('!macro customCheckAppRunning'));
+  assert.doesNotMatch(script, /taskkill|KILL_PROCESS|Stop-Process/);
 });
 
 // build.mjs patches the table widget against losing cells; a build that skipped them must not be packaged

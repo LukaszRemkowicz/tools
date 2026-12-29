@@ -21,10 +21,18 @@ export const shareOf = (file, p = path) => {
 };
 
 /** A document may not make us reach for a network share that no open document lives on. */
-export const reachable = (file, shares) => {
-  const unc = process.platform === 'win32' && /^[\\/]{2}/.test(file);
-  return !unc || shares.includes(shareOf(file));
+export const reachable = (file, shares, p = path) => {
+  const unc = p.sep === '\\' && /^[\\/]{2}/.test(file);
+  return !unc || shares.includes(shareOf(file, p));
 };
+
+/** The file behind the decoded path of markpad://file…: "/C:/x" is C:/x, "//server/share/x" stays. */
+export const fileOfURL = (pathname, p = path) => (p.sep === '\\' ? pathname.replace(/^\/(?=[A-Za-z]:)/, '') : pathname);
+
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i;
+/** A name Windows cannot keep as typed. */
+export const badName = (name, platform = process.platform) => platform === 'win32'
+  && (/[<>:"|?*\x00-\x1f]|[. ]$/.test(name) || RESERVED.test(name));
 
 export function markpadURL(folder, p = path) {
   let posix = folder.split(p.sep).join('/');
@@ -51,7 +59,7 @@ export function resolveRequest(address, { web, shell, shares = [] }) {
     if (!file.startsWith(root + path.sep)) return refused;
     types = BUNDLED;
   } else if (url.host === 'file') {
-    if (process.platform === 'win32') name = name.replace(/^\/(?=[A-Za-z]:|\/)/, '');
+    name = fileOfURL(name);
     if (!path.isAbsolute(name) || !reachable(name, shares)) return refused;
     // resolved first, so a symlink named x.png cannot expose another file
     try { file = fs.realpathSync(name); } catch { file = name; }
@@ -71,6 +79,8 @@ export function imageLink(image, folder, p = path) {
   const relative = folder && p.relative(folder, target);
   if (relative && !p.isAbsolute(relative)) target = relative;
   let link = target.split(p.sep).join('/');
+  // "//server/…" would read as an address of another host
+  if (link.startsWith('//')) link = '/.' + link;
   // "C:/a.png" or "a:b.png" would read as a URL scheme
   if (/^[^/]*:/.test(link)) link = (p.isAbsolute(target) ? '/' : './') + link;
   const name = p.basename(image, p.extname(image)).replace(/[[\]\\]/g, '');
@@ -93,7 +103,8 @@ export function classifyLink(href, document) {
   if (link.includes('@') && !link.includes('/')) return { external: 'mailto:' + link };
   link = link.split('#')[0];
   try { link = decodeURIComponent(link); } catch { /* keep as typed */ }
-  if (process.platform === 'win32') link = link.replace(/^\/(?=[A-Za-z]:)/, '');
+  // the two forms inserted images are written in: "/C:/…" and "/.//server/…"
+  if (process.platform === 'win32') link = link.replace(/^\/(?=[A-Za-z]:)|^\/\.(?=\/\/)/, '');
   if (!link || (!path.isAbsolute(link) && !document)) return null;
   return { path: path.resolve(document ? path.dirname(document) : '/', link) };
 }

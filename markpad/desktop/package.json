@@ -35,6 +35,10 @@
       {
         "from": "../web/dist",
         "to": "web"
+      },
+      {
+        "from": "../assets/icon.png",
+        "to": "icon.png"
       }
     ],
     "icon": "../assets/icon.png",
@@ -73,7 +77,8 @@
         "pl_PL",
         "en_US"
       ],
-      "multiLanguageInstaller": true
+      "multiLanguageInstaller": true,
+      "include": "installer.nsh"
     },
     "linux": {
       "target": [
@@ -100,7 +105,20 @@
       "syncDesktopName": true
     },
     "deb": {
-      "packageName": "markpad"
+      "packageName": "markpad",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2t64 | libasound2",
+        "libgbm1"
+      ]
     }
   },
   "homepage": "https://github.com/LukaszRemkowicz/tools",

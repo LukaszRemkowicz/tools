@@ -435,11 +435,17 @@ const polish = {
 };
 // these belong to the menu (or would rewrite text on a menu shortcut)
 const MENU_KEYS = new Set(['Mod-/', 'Mod-i', 'Shift-Mod-l', 'Mod-Shift-l']);
+// the table widget's menu comes in Polish (build.mjs)
+const TABLE_MENU = {
+  'Wstaw wiersz powyżej': 'Insert row above', 'Wstaw wiersz poniżej': 'Insert row below', 'Usuń wiersz': 'Delete row',
+  'Wstaw kolumnę z lewej': 'Insert column left', 'Wstaw kolumnę z prawej': 'Insert column right', 'Usuń kolumnę': 'Delete column',
+};
 
 function start() {
   // WebKit on the Mac; the page around the editor on Windows and Linux
   const post = (message) => (window.webkit?.messageHandlers.markpad ?? window.parent.markpadHost)?.postMessage(message);
   const mac = !!window.webkit; // Ctrl+click follows a link on Windows and Linux
+  const openHint = () => (mac ? '⌘' : 'Ctrl') + (english ? '-click opens the address' : '+klik otwiera adres');
   const mode = new Compartment(), extra = new Compartment();
   let modes = {};
   const base = document.head.appendChild(document.createElement('base'));
@@ -494,7 +500,7 @@ function start() {
       documentExtensions, pairing.of(pairs()), sizing.of(textSize()), history(), dropCursor(), indentOnInput(), bracketMatching(), search({ top: true }),
       syntaxHighlighting(classHighlighter),
       syntaxHighlighting(HighlightStyle.define([{ tag: tags.strikethrough, textDecoration: 'line-through' }])),
-      keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab].filter((k) => !MENU_KEYS.has(k.key))),
+      keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab].filter((k) => !MENU_KEYS.has(k.key) && (mac || k.key !== 'Ctrl-m'))), // Ctrl+M must not take Tab away
       EditorView.lineWrapping,
       wording.of(phrases()),
       EditorView.updateListener.of((u) => {
@@ -530,6 +536,32 @@ function start() {
 
   const view = new EditorView({ state: makeState(''), parent: document.getElementById('editor') });
 
+  // Off the Mac, Chromium would format the text itself on Ctrl+B and Ctrl+I, and the menu would never hear of them;
+  // in a table cell CodeMirror hears no keys at all, so undo there is ours too
+  if (!mac) view.contentDOM.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    const key = e.key.toLowerCase();
+    let name = !e.shiftKey && { b: 'bold', i: 'italic' }[key];
+    if (e.target.closest?.('.cm-atomic-table')) {
+      if (key === 'z') name = e.shiftKey ? 'redo' : 'undo';
+      else if (key === 'y' && !e.shiftKey) name = 'redo';
+    }
+    if (!name) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.markpad.cmd(name);
+  }, true);
+
+  new MutationObserver((records) => {
+    if (!english) return;
+    for (const { addedNodes } of records) for (const node of addedNodes) {
+      if (node.classList?.contains('cm-atomic-table-menu')) node.querySelectorAll('button').forEach((b) => { b.textContent = TABLE_MENU[b.textContent] ?? b.textContent; });
+    }
+  }).observe(document.body, { childList: true });
+
+  // where the caret was when the page was locked: inert takes the focus away
+  let held = null;
+
   // a missing file, or an address that is a web page (a video, say): name it instead of WebKit's "?" icon
   view.dom.addEventListener('error', ({ target }) => {
     if (!target.matches?.('.cm-image > img')) return;
@@ -537,8 +569,7 @@ function start() {
     const note = document.createElement('span'), address = document.createElement('span');
     note.className = 'cm-image-broken';
     note.dataset.href = href;
-    const click = mac ? '⌘' : 'Ctrl';
-    note.title = english ? `${click}-click opens the address` : `${click}+klik otwiera adres`;
+    note.title = openHint();
     address.textContent = href;
     note.append(brokenImage(), address);
     target.replaceWith(note);
@@ -554,7 +585,8 @@ function start() {
       // a snapshot is a document position, which survives lines that are not measured yet; pixels do not
       const place = keepScroll ? view.scrollSnapshot() : null;
       const { anchor, head } = view.state.selection.main;
-      const focused = view.dom.contains(document.activeElement);
+      const focused = view.dom.contains(held ?? document.activeElement);
+      held = null;
       big = text.length > LIVE_LIMIT;
       view.setState(makeState(text));
       const clamp = (pos) => (keepScroll ? Math.min(pos, view.state.doc.length) : 0);
@@ -569,7 +601,11 @@ function start() {
       report();
     },
     setBase(dirURL) { base.href = dirURL; },
-    lock(on) { document.body.inert = on; },
+    lock(on) {
+      if (on && !document.body.inert) held = document.activeElement;
+      document.body.inert = on;
+      if (!on) { if (held?.isConnected) held.focus(); held = null; }
+    },
     getText: () => view.state.doc.toString(),
     insert(text) {
       // the CodeMirror selection is stale while a table cell has focus
@@ -610,7 +646,7 @@ function start() {
         document.documentElement.lang = english ? 'en' : 'pl';
         closeSearchPanel(view); // its labels are made when it opens
         view.dispatch({ effects: wording.reconfigure(phrases()) });
-        document.querySelectorAll('.cm-image-broken').forEach((note) => { note.firstChild.data = brokenImage(); });
+        document.querySelectorAll('.cm-image-broken').forEach((note) => { note.firstChild.data = brokenImage(); note.title = openHint(); });
       }
       const resized = options.size !== size;
       size = options.size;

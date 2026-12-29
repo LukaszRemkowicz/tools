@@ -10,6 +10,8 @@ button { font: inherit; }
 #handle { flex: none; width: 5px; margin-right: -4px; border-left: 1px solid var(--divider); cursor: col-resize; position: relative; z-index: 1; }
 #tabs { display: flex; margin: 10px 10px 8px; padding: 2px; gap: 2px; background: color-mix(in srgb, var(--label) 7%, transparent); border-radius: 7px; }
 #tabs button, #language button { flex: 1; border: 0; background: none; color: var(--label); border-radius: 5px; padding: 2px 0; }
+/* by their words, so "Spis treści" keeps one line in the narrowest sidebar */
+#tabs button { flex: auto; white-space: nowrap; }
 #tabs [aria-selected='true'], #language [aria-pressed='true'] { background: var(--bg); box-shadow: 0 0 2px #0004; }
 .page { flex: 1; min-height: 0; overflow: auto; }
 .row { display: flex; align-items: center; gap: 5px; height: 22px; margin: 0 4px; padding-right: 4px; border-radius: 4px; white-space: nowrap; }

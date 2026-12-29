@@ -4,9 +4,9 @@ set -eu
 cd "$(dirname "$0")"
 [ $# -eq 0 ] || (cd web && npm version "$1" --no-git-tag-version --allow-same-version)
 VERSION=$(node -p 'require("./web/package.json").version')   # single source: package.json
-[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --legacy-peer-deps)
+(cd web && npm ci --ignore-scripts --legacy-peer-deps)
 (cd web && node build.mjs)
-[ -d desktop/node_modules ] || (cd desktop && npm ci)
+(cd desktop && npm ci)
 cd desktop
 node --test
 rm -rf dist

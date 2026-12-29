@@ -1,5 +1,5 @@
 // `markpad --selftest`: the running program with hidden windows and injected answers. `--snapshot <png>` saves a picture of it.
-import { Menu } from 'electron';
+import { Menu, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -43,7 +43,12 @@ function makePng(width, height) {
 function silence(context) {
   const seen = { boxes: [], external: [], revealed: [], answers: [], saves: [], dark: false };
   Object.assign(context.ui, {
-    box: async (_win, options) => { seen.boxes.push(options); return seen.answers.length ? seen.answers.shift() : options.cancelId ?? 0; },
+    box: async (_win, options) => {
+      seen.boxes.push(options);
+      const answer = seen.answers.length ? seen.answers.shift() : options.cancelId ?? 0;
+      await seen.onBox?.(options);
+      return answer;
+    },
     saveDialog: async () => seen.saves.shift() ?? null,
     openDialog: async () => [],
     external: (url) => seen.external.push(url),
@@ -66,15 +71,19 @@ function finish(context, code) {
 export async function selftest(context) {
   const { app, docs, actions, openPath, closeDocument, documentCommand, exportTo, drop, follow, set, checkDisk, trash, home } = context;
   const seen = silence(context);
-  let failures = 0;
-  const check = (ok, name) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) failures++; };
+  let failures = 0, now = 'start';
+  // written at once: after a hang or a crash the log must say how far it got
+  const say = (line) => fs.writeSync(1, line + '\n');
+  const check = (ok, name) => { say(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) failures++; };
+  const skip = (name) => say(`skip ${name}`);
+  const step = (name) => { now = name; };
   const errors = [];
   app.on('web-contents-created', (_e, contents) => contents.on('console-message', (e) => {
     if (['warning', 'error'].includes(e.level)) errors.push(e.message);
   }));
   process.on('uncaughtException', (e) => { check(false, `uncaught: ${e.stack}`); finish(context, 1); });
   process.on('unhandledRejection', (e) => errors.push(String(e?.stack ?? e)));
-  setTimeout(() => { check(false, 'self test took too long'); finish(context, 1); }, 55000).unref();
+  setTimeout(() => { check(false, `self test took too long, in step: ${now}`); finish(context, 1); }, 58000).unref();
 
   const file = (name, data) => {
     const full = path.join(home, name);
@@ -91,6 +100,7 @@ export async function selftest(context) {
     check((await js(d, 'window.shell.text()')).text === '' && d.win.getTitle() === 'Bez nazwy', 'a new document is empty');
     check(!d.win.isVisible(), 'the window stays hidden');
 
+    step('bytes');
     // ---- bytes ----
     for (const [name, start, end] of [['lf.md', 'a\nb\n', 'a\nb\nz\n'], ['crlf.md', 'a\r\nb\r\n', 'a\r\nb\r\nz\r\n'], ['bom.md', '\uFEFFa\r\n', '\uFEFFa\r\nz\r\n']]) {
       const full = file(name, start);
@@ -105,7 +115,7 @@ export async function selftest(context) {
     check(await openPath(bad, { from: d }) === null && seen.boxes[0]?.message === 'Plik nie jest poprawnym UTF-8.'
       && path.basename(d.path) === 'bom.md', 'invalid UTF-8 refused');
 
-    // ---- the question of closing ----
+    step('the question of closing');
     const ask = file('ask.md', 'x\n');
     let w = await opened(ask, { newWindow: true });
     check(w !== d, 'open goes to a new window');
@@ -144,7 +154,7 @@ export async function selftest(context) {
     seen.answers = [1];
     if (!w.win.isDestroyed()) await closeDocument(w);
 
-    // ---- outside changes ----
+    step('outside changes');
     const out = file('out.md', 'one\n');
     w = await opened(out, { newWindow: true });
     fs.writeFileSync(out, 'two two\n');
@@ -170,7 +180,7 @@ export async function selftest(context) {
     check(bytes(out).toString() === 'their last\n', 'conflict: Revert');
     await closeDocument(w);
 
-    // ---- sidebar ----
+    step('sidebar and search');
     file('pic.png', makePng(40, 20));
     file('.hidden.md', 'h');
     file('sub/żółty.md', '# Żółć\n\nZażółć gęślą jaźń\n');
@@ -195,7 +205,14 @@ export async function selftest(context) {
     await loaded(d);
     check(true, 'a hit opens the file in the same window');
 
-    // ---- outline and counter ----
+    const fit = await js(d, `(() => { const side = document.getElementById('sidebar'), was = side.style.width, tabs = document.getElementById('tabs');
+      side.style.width = '180px';
+      const all = [...tabs.children].map((b) => b.getBoundingClientRect());
+      const ok = tabs.scrollWidth <= tabs.clientWidth && all.every((r) => r.height < 24 && r.right <= side.getBoundingClientRect().right);
+      side.style.width = was;
+      return ok; })()`);
+    check(fit, 'the three tabs fit on one line in the narrowest sidebar');
+    step('outline and counter');
     await openPath(file('o.md', '# Raz\n\ntekst jeden dwa\n\n## Dwa\n'), { from: d });
     await loaded(d);
     await js(d, "void document.getElementById('outlineButton').click()");
@@ -203,7 +220,7 @@ export async function selftest(context) {
     const counter = () => js(d, "document.querySelector('#counter span').textContent");
     check(await until(async () => (await counter()) === '5 słów', 'counter'), 'counter');
 
-    // ---- language ----
+    step('language');
     const menu = () => Menu.getApplicationMenu().items.map((i) => i.label).join();
     check(menu() === 'Markpad,Plik,Edycja,Akapit,Format,Widok,Motyw,Okno', 'menu in Polish');
     await js(d, "void document.querySelector('#language [data-english=\"true\"]').click()");
@@ -214,7 +231,7 @@ export async function selftest(context) {
     await js(d, "void document.querySelector('#language [data-english=\"false\"]').click()");
     await until(async () => (await counter()) === '5 słów', 'polish');
 
-    // ---- theme ----
+    step('theme');
     const themes = () => js(d, `[${EDITOR}.document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor].join()`);
     actions.setTheme('night');
     check(await until(async () => (await themes()) === 'night,rgb(54, 59, 64)', 'night'), 'theme in page and shell');
@@ -224,7 +241,7 @@ export async function selftest(context) {
     seen.dark = false;
     actions.setTheme('github');
 
-    // ---- settings dialog, zoom, new file ----
+    step('settings, zoom, new file');
     actions.shell({ type: 'settings' }, d.win);
     await until(() => js(d, "document.getElementById('settings').open"), 'settings dialog');
     await js(d, "(() => { const s = document.getElementById('textSize'); s.value = '20'; s.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('settings').close(); })()");
@@ -240,24 +257,44 @@ export async function selftest(context) {
     await loaded(d);
     check(fs.existsSync(path.join(home, 'nowy.md')), 'new file from the tree');
 
-    // ---- images, drops, links ----
+    step('images');
     const doc = file('img.md', '![p](pic.png)\n\n```js\nconst a = 1;\n```\n\n$$\nx^2\n$$\n\n```mermaid\ngraph TD; A-->B\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n');
     await openPath(doc, { from: d });
     await loaded(d);
     await inEditor(d, 'void m.gotoLine(3)');
     check(await until(() => inEditor(d, "[...w.document.querySelectorAll('.cm-image img')].some(i => i.naturalWidth === 40)"), 'image'), 'image through markpad://file');
     check(await until(() => inEditor(d, "!!w.document.querySelector('.cm-rendered-mermaid svg') && !!w.document.querySelector('.katex')"), 'diagram'), 'math and diagram rendered');
-    // ---- export ----
+    step('export');
     for (const [kind, magic] of [['html', '<!doctype html>'], ['bare', '<!doctype html>'], ['pdf', '%PDF-'], ['png', '\x89PNG']]) {
       const to = path.join(home, `export-${kind}.${kind === 'bare' ? 'html' : kind}`);
       const ok = await exportTo(kind, d, to);
-      check(ok && fs.existsSync(to) && bytes(to).subarray(0, magic.length).toString('latin1') === magic && bytes(to).length > 300, `export ${kind}`);
+      check(ok && fs.existsSync(to) && bytes(to).subarray(0, magic.length).toString('latin1') === magic && bytes(to).length > 300, `export ${kind}${ok ? '' : ': ' + JSON.stringify(seen.boxes.at(-1))}`);
     }
+    step('long PNG');
     const tall = await opened(file('tall.md', Array.from({ length: 220 }, (_, i) => `line ${i}`).join('\n\n')), { newWindow: true });
     await exportTo('png', tall, path.join(home, 'tall.png'));
     const png = bytes(path.join(home, 'tall.png'));
     check(png.readUInt32BE(16) === 1800 && png.readUInt32BE(20) > 8000 && png.readUInt32BE(20) <= 32000, `a long PNG joined from tiles (${png.readUInt32BE(16)} x ${png.readUInt32BE(20)})`);
+    // every tile has its own piece of the page: the lines go on to the bottom, none repeated at a joint
+    const shot = nativeImage.createFromBuffer(png), size = shot.getSize(), pixels = shot.toBitmap();
+    const inked = (y) => { for (let x = 0; x < size.width; x += 2) if (pixels[(y * size.width + x) * 4] < 128) return true; return false; };
+    const tops = [];
+    for (let y = 1; y < size.height; y++) if (inked(y) && !inked(y - 1)) tops.push(y);
+    const gaps = tops.slice(1).map((y, i) => y - tops[i]).sort((a, b) => a - b);
+    check(tops.length >= 220 && gaps.at(-1) - gaps[0] <= 8, `the long PNG has every line once (${tops.length} lines, ${gaps[0]} to ${gaps.at(-1)} px apart)`);
     await closeDocument(tall);
+    step('export at another zoom');
+    set('zoom', 1.5);
+    for (const kind of ['png', 'pdf']) {
+      const to = path.join(home, `zoom.${kind}`), at1 = bytes(path.join(home, `export-${kind}.${kind}`));
+      await exportTo(kind, d, to);
+      const at15 = bytes(to);
+      const pages = (b) => b.toString('latin1').match(/\/Type \/Page\b/g)?.length;
+      check(kind === 'png' ? at15.subarray(16, 24).equals(at1.subarray(16, 24))
+        : pages(at15) === pages(at1) && Math.abs(at15.length - at1.length) < at1.length / 50, `${kind} is the same size at editor zoom 1.5`);
+    }
+    set('zoom', 1);
+    step('after export');
     seen.boxes.length = 0;
     check(await exportTo('html', d, doc) === false && seen.boxes[0]?.detail === 'Eksport nie może nadpisać dokumentu Markdown.', 'export never replaces Markdown');
     await documentCommand('print', d);
@@ -298,6 +335,183 @@ export async function selftest(context) {
     await trash(d, path.join(home, 'o.md'));
     check(!fs.existsSync(path.join(home, 'o.md')) && d.path === null, 'trash: the open document is emptied');
 
+    step('keys');
+    // ---- real keys ----
+    await openPath(file('keys.md', 'word\n'), { from: d });
+    await loaded(d);
+    const press = async (keyCode, ...modifiers) => {
+      for (const kind of ['keyDown', 'keyUp']) d.win.webContents.sendInputEvent({ type: kind, keyCode, modifiers: ['control', ...modifiers] });
+      await sleep(120);
+    };
+    const value = () => inEditor(d, 'm.getText()');
+    const reset = async (text = 'word\n') => {
+      await js(d, "void document.getElementById('editor').focus()");
+      await inEditor(d, `void (m.view.focus(), m.view.dispatch({ changes: { from: 0, to: m.view.state.doc.length, insert: ${JSON.stringify(text)} }, selection: { anchor: 0, head: 4 } }))`);
+    };
+    const gives = async (key, want, name) => check(await until(async () => (await value()) === want, name, 2000).catch(() => false), `${name}: ${JSON.stringify(await value())}`);
+    const mac = process.platform === 'darwin';
+    await reset();
+    await press('B');
+    await gives('B', '**word**\n', 'Ctrl+B');
+    await reset();
+    await press('I');
+    await gives('I', '*word*\n', 'Ctrl+I');
+    // a key that belongs to the menu alone: the page must leave it be (a sent key does not reach a native accelerator)
+    await inEditor(d, "void (w.__keys = [], w.addEventListener('keydown', (e) => w.__keys.push(e.defaultPrevented)))");
+    for (const [name, keys] of [['Ctrl+1', ['1']], ['Ctrl+Shift+T', ['T', 'shift']], ...(mac ? [] : [['Ctrl+K', ['K']]])]) {
+      await reset();
+      await inEditor(d, 'void (w.__keys = [])');
+      await press(...keys);
+      const prevented = await inEditor(d, 'w.__keys.some(Boolean)');
+      check(!prevented && (await value()) === 'word\n', `${name} is left to the menu`);
+    }
+    if (mac) {
+      for (const name of ['Ctrl+K', 'Ctrl+H', 'Ctrl+Z', 'Ctrl+Y', 'Ctrl+F']) skip(`${name}: on a Mac these are other keys`);
+    } else {
+      await reset();
+      await press('H');
+      check((await value()) === 'word\n', 'Ctrl+H deletes nothing');
+      await reset('word\n');
+      await new Promise((done) => setTimeout(done, 700)); // edits within half a second are one undo step
+      await type(d, 'more\n');
+      await press('Z');
+      await gives('Z', 'word\n', 'Ctrl+Z');
+      await press('Y');
+      await gives('Y', 'word\nmore\n', 'Ctrl+Y');
+      await press('F');
+      check(await inEditor(d, "!!w.document.querySelector('.cm-search')"), 'Ctrl+F opens find');
+      await inEditor(d, "void w.document.querySelector('.cm-search [name=close]').click()");
+    }
+    const table = '| a | b |\n| --- | --- |\n| 1 | 2 |\n';
+    seen.answers = [1];
+    await openPath(file('cell.md', 'x\n\n' + table), { from: d });
+    await loaded(d);
+    const cell = "w.document.querySelector('.cm-atomic-table tbody td .cm-atomic-table-cell-source')";
+    await until(() => inEditor(d, `!!${cell}`), 'table');
+    await js(d, "void document.getElementById('editor').focus()");
+    await inEditor(d, `void (${cell}.focus(), w.getSelection().selectAllChildren(${cell}), w.document.execCommand('insertText', false, '9'))`);
+    await until(async () => (await value()).includes('| 9 |'), 'cell typed', 3000).catch(async (error) => {
+      throw new Error(`${error.message}: ${d.path} ${JSON.stringify(await value())} ${await inEditor(d, `[w.document.activeElement.className, ${cell}?.textContent, document.activeElement.id].join()`)}`);
+    });
+    await press('Z');
+    check(await until(async () => (await value()).includes('| 1 |'), 'cell undo', 2000).catch(() => false), 'Ctrl+Z inside a table cell');
+
+    step('focus and a hung page');
+    await reset('word\n');
+    await js(d, 'void (window.shell.lock(true), window.shell.lock(false))');
+    check(await inEditor(d, 'w.document.activeElement === m.view.contentDOM'), 'locking and unlocking keeps the focus');
+
+    step('quitting');
+    // ---- the ways out ----
+    seen.answers = [1];
+    await openPath(file('quit.md', 'q\n'), { from: d });
+    await loaded(d);
+    await type(d, 'unsaved\n');
+    await until(() => d.win.getTitle().startsWith('•'), 'dirty');
+    // a window that appears while the first question is up is asked as well
+    let late = null;
+    seen.boxes.length = 0;
+    seen.answers = [1, 2];
+    seen.onBox = async () => {
+      seen.onBox = null;
+      late = await fresh();
+      await type(late, 'late text');
+      await until(() => late.win.getTitle().startsWith('•'), 'late dirty');
+    };
+    app.quit();
+    await until(() => seen.boxes.length >= 2 && late && !late.busy, 'two questions');
+    await sleep(200);
+    check(!late.win.isDestroyed() && !d.win.isDestroyed() && seen.boxes[1].message.includes('Bez nazwy'), 'Quit asks about a window opened meanwhile');
+    seen.answers = [1];
+    await closeDocument(late);
+
+    const asked = async (what, start) => {
+      seen.boxes.length = 0;
+      seen.answers = [2];
+      await start();
+      const ok = await until(() => seen.boxes.length === 1 && !d.busy, what, 3000).catch(() => false);
+      await sleep(100);
+      check(!!ok && !d.win.isDestroyed(), `${what}: asks, and Cancel keeps the window`);
+    };
+    let held = false;
+    await asked('Windows logging off', () => d.win.emit('query-session-end', { preventDefault: () => { held = true; } }));
+    check(held, 'logging off is held back');
+    if (process.platform === 'win32') skip('signals: Linux only');
+    else {
+      await asked('SIGTERM', () => process.kill(process.pid, 'SIGTERM'));
+      await asked('SIGHUP', () => process.kill(process.pid, 'SIGHUP'));
+      await asked('SIGTERM again', () => process.kill(process.pid, 'SIGTERM'));
+    }
+
+    step('a hung page');
+    await js(d, 'void (window.__lock = window.shell.lock, window.shell.lock = () => new Promise(() => {}))');
+    seen.boxes.length = 0;
+    seen.answers = [2];
+    await closeDocument(d);
+    check(seen.boxes.length === 1, 'a page that does not answer still gets the question');
+    await js(d, 'void (window.shell.lock = window.__lock)');
+
+    step('opening what another window took');
+    const taken = file('taken.md', 'first\n');
+    let thief = null;
+    seen.answers = [1];
+    seen.onBox = async () => {
+      seen.onBox = null;
+      thief = await opened(taken, { newWindow: true });
+    };
+    const got = await openPath(taken, { from: d });
+    check(got === thief && d.path.endsWith('quit.md') && [...docs].filter((x) => x.path === taken).length === 1, 'a file taken during the question is not opened twice');
+    await closeDocument(thief);
+
+    step('about');
+    seen.boxes.length = 0;
+    await actions.about(d.win);
+    check(/^Edytor plików Markdown\. [\s\S]*\n\nPo lewej [\s\S]*\n\nWersja \d+\.\d+\.\d+\nProgramista: Lukasz Remkowicz$/.test(seen.boxes[0]?.detail) && !seen.boxes[0].icon.isEmpty(), 'about, with the icon');
+
+    step('both languages');
+    // ---- everything that carries a word, in both languages ----
+    seen.answers = [1];
+    await openPath(file('lang.md', '# x\n\n![](missing.png)\n\n' + table), { from: d });
+    await loaded(d);
+    await inEditor(d, 'void m.gotoLine(1)');
+    const extra = await fresh();
+    await js(d, `(() => { document.querySelector('[data-tab="2"]').click(); const q = document.getElementById('query');
+      q.value = 'no such words'; q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()`);
+    await until(() => js(d, "document.getElementById('status').textContent === 'Brak wyników'"), 'status');
+    await until(() => inEditor(d, "!!w.document.querySelector('.cm-image-broken') && !!w.document.querySelector('.cm-atomic-table td')"), 'broken image');
+    const neutral = new Set(['Markpad', 'Format', 'Front matter', 'PDF…', 'HTML…', 'RTF…', 'ePub…', 'Word (.docx)…', 'OpenDocument (.odt)…', 'GitHub', 'Gothic', 'Newsprint', 'Pixyll', 'Whitey', 'Night']);
+    const labelled = (items) => items.flatMap((i) => [i.label, ...(i.submenu && i.label !== L_recent() ? labelled(i.submenu.items) : [])]).filter(Boolean);
+    const L_recent = () => Menu.getApplicationMenu().items[1].submenu.items[2].label;
+    const words = async () => {
+      const shell = await js(d, `[...['plus', 'appearance', 'sidebarButton', 'outlineButton', 'language', 'counter'].map((id) => document.getElementById(id).title),
+        ...[...document.querySelectorAll('#counter span, #tabs button, #filters span, #settings label, #settings option, #status, #scope, #big')].map((e) => e.textContent).filter((t) => t && !/^(GitHub|Gothic|Newsprint|Pixyll|Whitey|Night)$/.test(t)),
+        document.getElementById('query').placeholder, document.getElementById('query').ariaLabel, document.documentElement.lang]`);
+      const editor = await inEditor(d, `(() => {
+        w.document.querySelector('.cm-atomic-table td').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        const note = w.document.querySelector('.cm-image-broken');
+        return new Promise((done) => setTimeout(() => {
+          const found = [...w.document.querySelectorAll('.cm-atomic-table-menu button')].map((b) => b.textContent);
+          w.document.querySelector('.cm-atomic-table-menu')?.remove();
+          done([...found, note.title, note.firstChild.data, w.document.documentElement.lang]);
+        }, 30));
+      })()`);
+      return [...labelled(Menu.getApplicationMenu().items), ...shell, ...editor, extra.win.getTitle()];
+    };
+    const polish = await words();
+    set('english', true);
+    await until(() => js(d, "document.getElementById('plus').title.startsWith('New')"), 'english');
+    await sleep(200);
+    const english = await words();
+    const stale = english.filter((t, i) => t === polish[i] && !neutral.has(t));
+    check(english.length === polish.length && !stale.length, `English everywhere${stale.length ? ': still ' + stale.join(' | ') : ''}`);
+    set('english', false);
+    await until(() => js(d, "document.getElementById('plus').title.startsWith('Nowy')"), 'polish');
+    await sleep(200);
+    const back = await words();
+    check(back.join('\n') === polish.join('\n'), `Polish again, all of it (${polish.length} texts)${back.filter((t, i) => t !== polish[i]).join(' | ')}`);
+    await closeDocument(extra);
+
+    step('settings');
     const stored = openSettings(path.join(app.getPath('userData'), 'settings.json')).values;
     check(stored.textSize === 16 && stored.lastDocument !== '' && stored.recent.length > 1, 'settings file survives a restart');
     check(docs.size >= 1, 'windows accounted for');

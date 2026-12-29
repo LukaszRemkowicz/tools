@@ -50,7 +50,8 @@ export function atomicWrite(file, data) {
     const fd = fs.openSync(temp, 'wx', mode ?? 0o666);
     try {
       fs.writeFileSync(fd, data);
-      if (mode !== undefined) fs.fchmodSync(fd, mode);
+      // network and FAT filesystems have no modes to set
+      try { if (mode !== undefined) fs.fchmodSync(fd, mode); } catch (e) { if (!['EPERM', 'ENOTSUP', 'EINVAL'].includes(e.code)) throw e; }
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
@@ -66,4 +67,11 @@ export function atomicWrite(file, data) {
     fs.rmSync(temp, { force: true });
     throw e;
   }
+}
+
+/** `promise`, or `error` after `ms`: nothing may keep a document's queue for ever. */
+export function within(promise, ms, error = new Error('timeout')) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(reject, ms, error); })])
+    .finally(() => clearTimeout(timer));
 }

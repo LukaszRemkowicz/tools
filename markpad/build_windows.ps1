@@ -19,11 +19,11 @@ try {
     $Version = (Get-Content -Raw web\package.json | ConvertFrom-Json).version   # single source: package.json
 
     Set-Location web
-    if (-not (Test-Path node_modules)) { Invoke-Step { npm.cmd ci --ignore-scripts --legacy-peer-deps } }
+    Invoke-Step { npm.cmd ci --ignore-scripts --legacy-peer-deps }
     Invoke-Step { node build.mjs }
 
     Set-Location ..\desktop
-    if (-not (Test-Path node_modules)) { Invoke-Step { npm.cmd ci } }
+    Invoke-Step { npm.cmd ci }
     Invoke-Step { node --test }
     if (Test-Path dist) { Remove-Item -Recurse -Force dist }
     # quoted: PowerShell would split the argument at the dot
