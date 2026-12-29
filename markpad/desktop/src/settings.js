@@ -33,8 +33,12 @@ export function clean(key, value) {
   return CHECK[key] ? CHECK[key](value) : value;
 }
 
-export function openSettings(file) {
-  const values = structuredClone(DEFAULTS);
+/** The first of the system's languages that is ours, else English. */
+export const startsInEnglish = (languages) => !/^pl/i.test(languages.find((l) => /^(pl|en)([-_.]|$)/i.test(l)) ?? 'en');
+
+/** `first`: what differs from the defaults until something is stored. */
+export function openSettings(file, first = {}) {
+  const values = { ...structuredClone(DEFAULTS), ...first };
   try {
     for (const [key, value] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) {
       const good = clean(key, value);

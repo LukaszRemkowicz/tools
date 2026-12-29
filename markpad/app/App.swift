@@ -86,9 +86,10 @@ enum Prefs {
     }
     /// macOS keeps an app's language here: its own panels (open, save) follow from the next launch.
     static func setLanguage(_ name: String) { set([name], "AppleLanguages") }
-    /// Polish until chosen otherwise; without it macOS would pick by its own language.
+    /// The system's language until chosen otherwise. When it is neither of ours: English, where macOS would take Polish,
+    /// the first one in Info.plist.
     static func startLanguage() {
-        if UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["AppleLanguages"] == nil { setLanguage("pl") }
+        if !Locale.preferredLanguages.contains(where: { ["pl", "en"].contains($0.prefix { $0 != "-" }) }) { setLanguage("en") }
     }
     /// The UI self test keeps its settings in memory, away from the user's.
     private static var testValues: [String: Any] = [:]

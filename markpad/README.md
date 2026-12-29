@@ -18,7 +18,7 @@ The file on disk is the document: opening and saving never reformat it.
   </tr>
 </table>
 
-The program speaks Polish and English. It starts in Polish; the PL | EN switch above the text changes it.
+The program speaks Polish and English. It starts in the language of your system (English when that is another one); the PL | EN switch above the text changes it.
 
 ## Run it from source
 

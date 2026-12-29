@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode, encode, atomicWrite, realTarget, within } from './src/files.js';
-import { openSettings } from './src/settings.js';
+import { openSettings, startsInEnglish } from './src/settings.js';
 import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, IMAGES } from './src/paths.js';
 import { searchFolder, byName } from './src/search.js';
 import { KINDS, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
@@ -722,7 +722,7 @@ app.on('window-all-closed', () => app.quit());
 const cliFiles = (argv, cwd) => fileArgs(argv.slice(process.defaultApp ? 2 : 1), cwd, snapshot ? [snapshot] : []);
 
 function start() {
-  settings = openSettings(path.join(app.getPath('userData'), 'settings.json'));
+  settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { english: !hidden && startsInEnglish(app.getPreferredSystemLanguages()) });
   setEnglish(settings.values.english);
   protocol.handle('markpad', (request) => {
     const url = new URL(request.url);

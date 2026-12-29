@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decode, encode, atomicWrite, within } from './src/files.js';
-import { openSettings, DEFAULTS } from './src/settings.js';
+import { openSettings, startsInEnglish, DEFAULTS } from './src/settings.js';
 import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf, reachable, fileOfURL, badName } from './src/paths.js';
 import { EditorState } from '../web/node_modules/@codemirror/state/dist/index.js';
 import { keymap } from '../web/node_modules/@codemirror/view/dist/index.js';
@@ -131,6 +131,17 @@ test('settings survive a restart and a broken file', () => {
   assert.deepEqual(openSettings(file).values, DEFAULTS);
   fs.writeFileSync(file, 'null');
   assert.deepEqual(openSettings(file).values, DEFAULTS);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('the first start speaks the language of the system, later ones the chosen one', () => {
+  for (const languages of [['pl-PL', 'en-US'], ['de-DE', 'pl'], ['pl_PL.UTF-8']]) assert.equal(startsInEnglish(languages), false, languages.join());
+  for (const languages of [['en-US', 'pl-PL'], ['de-DE'], ['plt'], ['C'], []]) assert.equal(startsInEnglish(languages), true, languages.join());
+  const root = temp(), file = path.join(root, 'settings.json');
+  const first = openSettings(file, { english: true });
+  assert.equal(first.values.english, true);
+  first.set('english', false);
+  assert.equal(openSettings(file, { english: true }).values.english, false);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
