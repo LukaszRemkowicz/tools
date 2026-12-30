@@ -66,9 +66,7 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 #editor { flex: 1; min-height: 0; }
 #editor .cm-editor { height: 100%; outline: none; }
 #editor .cm-scroller { font-family: var(--font); font-weight: var(--weight); font-size: var(--size, 16px); line-height: var(--leading); overflow: auto; }
-#editor .cm-content { flex: 1 1 0; min-width: 0; max-width: 860px; margin: 0 auto; padding: 6px 30px 100px; caret-color: var(--text); }
-@media (min-width: 1400px) { #editor .cm-content { max-width: 1024px; } }
-@media (min-width: 1800px) { #editor .cm-content { max-width: 1200px; } }
+#editor .cm-content { flex: 1 1 0; min-width: 0; max-width: clamp(860px, 88vw, 1200px); margin: 0 auto; padding: 6px 30px 100px; caret-color: var(--text); }
 #editor .cm-line { padding: 0; }
 /* set per line in live.js, in text sizes */
 #editor .cm-line.cm-spaced { padding-top: calc(var(--size, 16px) * var(--above)); padding-bottom: calc(var(--size, 16px) * var(--below)); }
@@ -195,15 +193,17 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 .cm-rendered-html h3 { font-size: 1.5em; }
 .cm-rendered-html h4 { font-size: 1.25em; }
 .cm-rendered-html table { border-collapse: collapse; }
+/* the editor breaks text anywhere; in a table that squeezes a column down to single letters */
+.cm-atomic-table :is(th, td), .cm-rendered-html :is(th, td) { overflow-wrap: break-word; word-break: normal; }
 .cm-rendered-html :is(th, td) { border: 1px solid var(--line); padding: 6px 13px; }
 .cm-rendered-html :is(pre, code), .cm-content kbd { font-family: var(--mono); font-size: 0.9em; }
 .cm-content kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--block-bg); }
 .cm-render-error { color: #d33; font-family: var(--mono); font-size: 13px; white-space: pre-wrap; text-align: left; }
 
 /* padding, not margin: CodeMirror cannot measure vertical margins of block widgets */
-.cm-atomic-table { padding: 0; overflow-x: auto; }
+.cm-atomic-table { padding: 0.4em 0; overflow-x: auto; }
 .cm-atomic-table table { width: 100%; border-collapse: collapse; }
-.cm-atomic-table th, .cm-atomic-table td { border: 1px solid var(--line); padding: 6px 13px; text-align: left; vertical-align: top; }
+.cm-atomic-table th, .cm-atomic-table td { border: 1px solid var(--line); padding: 6px 13px; text-align: left; vertical-align: middle; }
 .cm-atomic-table th { background: var(--block-bg); font-weight: bold; }
 .cm-atomic-table tbody tr:nth-child(even) { background: var(--block-bg); }
 :root[data-theme='newsprint'] .cm-atomic-table th { text-transform: uppercase; }
@@ -215,6 +215,8 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 .cm-atomic-table-cell-source { outline: none; min-height: 1.6em; white-space: pre-wrap; }
 .cm-atomic-mark { display: none; color: var(--muted); }
 .active > .cm-atomic-mark { display: inline; }
+/* an address that shows up at the caret does not widen its column */
+.cm-atomic-link-url { overflow-wrap: anywhere; }
 .cm-atomic-strong { font-weight: bold; }
 .cm-atomic-em { font-style: italic; }
 .cm-atomic-strike { text-decoration: line-through; }
@@ -224,7 +226,7 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 .cm-atomic-link-icon { cursor: pointer; color: var(--link); user-select: none; }
 .cm-atomic-link-icon::after { content: ' ↗'; font-size: 0.8em; }
 .cm-atomic-table-cell-image { max-width: 100%; }
-.cm-atomic-table-cell[data-has-image] .cm-atomic-table-cell-source:not(:focus), [data-has-image] > .cm-atomic-table-cell-source:not(:focus) { min-height: 0; height: 0; overflow: hidden; }
+.cm-atomic-table-cell[data-has-image] .cm-atomic-table-cell-source:not(:focus), [data-has-image] > .cm-atomic-table-cell-source:not(:focus) { min-height: 0; height: 0; overflow: hidden; overflow-wrap: anywhere; }
 .cm-atomic-table-menu { position: fixed; z-index: 100; display: flex; flex-direction: column; min-width: 180px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px #0003; }
 .cm-atomic-table-menu-item { border: 0; background: none; color: var(--text); text-align: left; padding: 4px 10px; font-size: 13px; border-radius: 4px; }
 .cm-atomic-table-menu-item:hover { background: var(--select); }

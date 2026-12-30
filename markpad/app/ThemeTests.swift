@@ -438,6 +438,20 @@ private func themes(_ folder: URL) async {
     check(gaps.split(separator: " ").compactMap { Int($0) }.allSatisfy { (12...26).contains($0) } && gaps.split(separator: " ").count == 3, "space around headings: \(gaps)")
     tight.markdown?.close()
 
+    // a narrow column next to a long text keeps its words whole; a wide window gives the text more room
+    let middle = String(repeating: "long text in the middle ", count: 12)
+    let table = await openDocument(folder.appendingPathComponent("tabela.md"), "| Phase | \(middle)| CRITICAL |\n|---|---|---|\n| Phase | \(middle)| 212 |\n\n<table><tr><td>CRITICAL</td><td>\(middle)\(middle)</td></tr></table>\n")
+    table.window?.setContentSize(NSSize(width: 1512, height: 800))
+    await wait(0.5)
+    let cells = await js(table, """
+        const lines = [...document.querySelectorAll('.cm-atomic-table-cell-source')].filter((c) => c.textContent.trim().length < 12)
+            .map((c) => Math.round(c.clientHeight / 25.6));
+        const text = document.createRange(); text.selectNodeContents(document.querySelector('.cm-rendered-html td'));
+        return lines.join(' ') + ' ' + (text.getBoundingClientRect().height < 40) + ' ' + (document.querySelector('.cm-content').clientWidth > 1000);
+        """) as? String ?? "-"
+    check(cells == "1 1 1 1 true true", "words in table cells stay whole, wide text in a wide window: \(cells)")
+    table.markdown?.close()
+
     await frames(wc, folder)
 
     // two tabs: the title bar and the tab bar in a light and in the dark theme

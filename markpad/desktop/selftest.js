@@ -570,6 +570,28 @@ export async function selftest(context) {
     await press('Z');
     check(await until(async () => (await value()).includes('| 1 |'), 'cell undo', 2000).catch(() => false), 'Ctrl+Z inside a table cell');
 
+    const middle = 'long text in the middle '.repeat(12);
+    seen.answers = [1];
+    await openPath(file('columns.md', `| Phase | ${middle}| CRITICAL |\n|---|---|---|\n| Phase | ${middle}| 212 |\n`), { from: d });
+    await loaded(d);
+    const short = "[...w.document.querySelectorAll('.cm-atomic-table-cell-source')].filter((c) => c.textContent.trim().length < 12)";
+    await until(() => inEditor(d, `${short}.length === 4`), 'narrow columns');
+    const rows = await inEditor(d, `${short}.map((c) => Math.round(c.clientHeight / 25.6)).join(' ')`);
+    check(rows === '1 1 1 1', `words in table cells stay whole: ${rows}`);
+
+    const far = `https://example.org/${'long_path_'.repeat(20)}`;
+    seen.answers = [1];
+    await openPath(file('wide.md', `x\n\n| a | b |\n|---|---|\n| [docs](${far}) | ${middle}|\n\n| a | b |\n|---|---|\n| [![b](none.png)](${far}) | ${middle}|\n\n| a | b |\n|---|---|\n| ${'w'.repeat(300)} | b |\n\n<table><tr><td>CRITICAL</td><td>${middle.repeat(2)}</td></tr></table>\n`), { from: d });
+    await loaded(d);
+    await until(() => inEditor(d, "w.document.querySelectorAll('.cm-atomic-table').length === 3 && !!w.document.querySelector('.cm-rendered-html td')"), 'wide tables');
+    const wide = await inEditor(d, `(() => {
+      const q = (s) => [...w.document.querySelectorAll(s)], scrolls = (e) => e.scrollWidth > e.clientWidth + 1;
+      q('.cm-atomic-link-url')[0].parentElement.classList.add('active');
+      const text = w.document.createRange(); text.selectNodeContents(q('.cm-rendered-html td')[0]);
+      return [...q('.cm-atomic-table').map(scrolls), scrolls(w.document.querySelector('.cm-scroller')), text.getBoundingClientRect().height < 40].join(' ');
+    })()`);
+    check(wide === 'false false true false true', `only a long word makes a table scroll, HTML tables keep words whole: ${wide}`);
+
     step('focus and a hung page');
     await reset('word\n');
     await js(d, 'void (window.shell.lock(true), window.shell.lock(false))');
