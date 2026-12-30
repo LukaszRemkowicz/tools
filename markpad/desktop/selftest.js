@@ -570,6 +570,15 @@ export async function selftest(context) {
     await press('Z');
     check(await until(async () => (await value()).includes('| 1 |'), 'cell undo', 2000).catch(() => false), 'Ctrl+Z inside a table cell');
 
+    const middle = 'long text in the middle '.repeat(12);
+    seen.answers = [1];
+    await openPath(file('columns.md', `| Phase | ${middle}| CRITICAL |\n|---|---|---|\n| Phase | ${middle}| 212 |\n`), { from: d });
+    await loaded(d);
+    const short = "[...w.document.querySelectorAll('.cm-atomic-table-cell-source')].filter((c) => c.textContent.trim().length < 12)";
+    await until(() => inEditor(d, `${short}.length === 4`), 'narrow columns');
+    const rows = await inEditor(d, `${short}.map((c) => Math.round(c.clientHeight / 25.6)).join(' ')`);
+    check(rows === '1 1 1 1', `words in table cells stay whole: ${rows}`);
+
     step('focus and a hung page');
     await reset('word\n');
     await js(d, 'void (window.shell.lock(true), window.shell.lock(false))');
