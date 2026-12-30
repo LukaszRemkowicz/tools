@@ -13,6 +13,7 @@ import {
 } from '@prosemark/core';
 import { tables } from './node_modules/@atomic-editor/editor/dist/table-widget.js';
 import katex from 'katex';
+import DOMPurify from 'dompurify';
 import { liveBlocks, verticalKeys, sourceKeys } from './live.js';
 import { current, clean } from './options.js';
 import { typing } from './typing.js';
@@ -293,6 +294,16 @@ class AlertTitle extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+/** The tag that closes `open`, in the same piece of text. */
+function closing(state, open, name) {
+  let depth = 0;
+  for (let node = open; node; node = node.nextSibling) {
+    const tag = node.name === 'HTMLTag' && /^<(\/?)([a-z]+)/i.exec(state.sliceDoc(node.from, node.to));
+    if (tag && tag[2].toLowerCase() === name && !(depth += tag[1] ? -1 : 1)) return node;
+  }
+  return null;
+}
+
 // headings and GitHub alerts: classes on whole lines
 const lineStyles = ViewPlugin.fromClass(class {
   constructor(view) { this.build(view); }
@@ -331,6 +342,15 @@ const lineStyles = ViewPlugin.fromClass(class {
           ranges.push(Decoration.line({ class: 'cm-numbered', attributes: { 'data-line': String(n - first) } }).range(state.doc.line(n).from));
         }
       } else if (name === 'Paragraph' && current.paragraphIndent && node.parent.name === 'Document') lines(a, a, () => 'cm-indented');
+      const open = name === 'HTMLTag' && INLINE_HTML.exec(state.sliceDoc(a, b));
+      if (open) {
+        const tagName = open[1].toLowerCase(), end = closing(state, node, tagName);
+        if (!end) return;
+        const href = tagName === 'a' && /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(state.sliceDoc(a, b));
+        ranges.push(Decoration.mark(tagName === 'a' ? { class: 'cm-rendered-link', attributes: href ? { 'data-href': href[1] ?? href[2] } : {} } : { tagName }).range(a, end.to));
+        if (!state.selection.ranges.some((r) => r.from <= end.to && r.to >= a)) ranges.push(Decoration.replace({}).range(a, b), Decoration.replace({}).range(end.from, end.to));
+        return;
+      }
       if (!/^(Highlight|Subscript|Superscript)$/.test(name) || b <= a) return;
       ranges.push(Decoration.mark({ class: `cm-${name.toLowerCase()}` }).range(a, b));
       if (state.selection.ranges.some((r) => r.from <= b && r.to >= a)) return;
@@ -340,20 +360,33 @@ const lineStyles = ViewPlugin.fromClass(class {
   }
 }, { decorations: (v) => v.decorations });
 
+// HTML written in the text comes from anyone's file: no scripts or forms, and nothing that could restyle the program
+const HTML = { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true, FORBID_ATTR: ['class', 'id', 'name'],
+  FORBID_TAGS: ['style', 'form', 'input', 'button', 'select', 'textarea', 'dialog', 'audio', 'video'] };
+const INLINE_HTML = /^<(a|b|strong|i|em|u|s|del|kbd|sub|sup|mark|small)(?=[\s>])/i;
+
 let diagramId = 0;
 class Rendered extends WidgetType {
   constructor(kind, code, theme) { super(); Object.assign(this, { kind, code, theme }); }
   eq(o) { return o.kind === this.kind && o.code === this.code && o.theme === this.theme; }
   toDOM(view) {
-    const el = document.createElement(this.kind === 'formula' ? 'span' : 'div');
+    const el = document.createElement(this.kind === 'formula' || this.kind === 'picture' ? 'span' : 'div');
     el.className = `cm-rendered-${this.kind}`;
+    const html = this.kind === 'html' || this.kind === 'picture';
     el.addEventListener('mousedown', (e) => {
+      if (html && (e.metaKey || e.ctrlKey)) return; // the editor follows the link
       e.preventDefault();
       view.dispatch({ selection: { anchor: view.posAtDOM(el) } });
       view.focus();
     });
     const fail = (error) => { el.classList.add('cm-render-error'); el.textContent = String(error?.message ?? error); };
-    if (this.kind !== 'mermaid') {
+    if (html) {
+      el.append(DOMPurify.sanitize(this.code, HTML));
+      // a lone </div>, or only things that are not allowed: the source, so that nothing is hidden
+      if (!el.textContent.trim() && !el.querySelector('img, hr')) { el.textContent = this.code; el.classList.add('cm-html-source'); }
+      el.addEventListener('click', (e) => e.preventDefault());
+      el.addEventListener('load', () => view.requestMeasure(), true);
+    } else if (this.kind !== 'mermaid') {
       try { katex.render(this.code, el, { displayMode: this.kind === 'math' }); } catch (e) { fail(e); }
     } else {
       el.textContent = '…';
@@ -365,7 +398,7 @@ class Rendered extends WidgetType {
     }
     return el;
   }
-  ignoreEvent() { return true; }
+  ignoreEvent(e) { return e.type !== 'mousedown' || !/^(html|picture)$/.test(this.kind); }
 }
 
 // only blocks that own their lines; quoted or inline ones stay as source
@@ -392,6 +425,17 @@ const renderedBlocks = [
       if (!current.mermaid || !info || state.sliceDoc(info.from, info.to).trim() !== 'mermaid') return;
       const code = node.node.getChildren('CodeText').map((c) => state.sliceDoc(c.from, c.to)).join('');
       return blockWidget(state, node, new Rendered('mermaid', code, theme()));
+    },
+  }),
+  foldableSyntaxFacet.of({
+    nodePath: 'HTMLBlock',
+    buildDecorations: (state, node) => blockWidget(state, node, new Rendered('html', state.sliceDoc(node.from, node.to))),
+  }),
+  foldableSyntaxFacet.of({
+    nodePath: 'HTMLTag',
+    buildDecorations: (state, node) => {
+      const tag = state.sliceDoc(node.from, node.to);
+      if (/^<img\s/i.test(tag)) return Decoration.replace({ widget: new Rendered('picture', tag) }).range(node.from, node.to);
     },
   }),
 ];
@@ -604,7 +648,8 @@ function start() {
         mousedown: (e, v) => {
           if (!(mac ? e.metaKey : e.ctrlKey) || e.button !== 0) return false;
           const pos = visiblePosAtCoords(v, { x: e.clientX, y: e.clientY });
-          const href = e.target.closest?.('.cm-image-broken')?.dataset.href ?? (pos === null ? null : linkAt(v.state, pos));
+          const link = e.target.closest?.('[data-href], .cm-rendered-html a[href]');
+          const href = link?.dataset.href ?? link?.getAttribute('href') ?? (pos === null ? null : linkAt(v.state, pos));
           if (!href) return false;
           e.preventDefault();
           followLink(href);
@@ -684,7 +729,7 @@ function start() {
 
   // a missing file, or an address that is a web page (a video, say): name it instead of WebKit's "?" icon
   view.dom.addEventListener('error', ({ target }) => {
-    if (!target.matches?.('.cm-image > img')) return;
+    if (!target.matches?.('.cm-image > img, .cm-rendered-html img, .cm-rendered-picture > img')) return;
     const href = target.getAttribute('src');
     const note = document.createElement('span'), address = document.createElement('span');
     note.className = 'cm-image-broken';
@@ -709,7 +754,10 @@ function start() {
       held = null;
       big = text.length > LIVE_LIMIT;
       view.setState(makeState(text));
-      const clamp = (pos) => (keepScroll ? Math.min(pos, view.state.doc.length) : 0);
+      // a page that begins with HTML opens as a page: the caret goes to the first text
+      let first = big || sourceMode ? null : syntaxTree(view.state).topNode.firstChild, start = 0;
+      for (; first?.name === 'HTMLBlock'; first = first.nextSibling) start = first.nextSibling?.from ?? view.state.doc.length;
+      const clamp = (pos) => (keepScroll ? Math.min(pos, view.state.doc.length) : start);
       view.dispatch({ selection: { anchor: clamp(anchor), head: clamp(head) } });
       // again once the lines are measured: the first jump goes by estimated heights
       const state = view.state;

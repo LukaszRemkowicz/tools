@@ -398,4 +398,50 @@ private func options(_ folder: URL) async {
     check(kept.isEmpty && got == "0,0,0" && shown == "-" && wc.web.pageZoom == 1, "everything goes back to the defaults: \(kept) \(got) \(shown)")
     got = await ask("return (window.errors ?? []).join()")
     check(text() == optionDocument && got == "", "no errors in the page, the document untouched: \(got)")
+
+    // HTML in the text: a page until it is clicked, and nothing in it runs
+    let written = """
+        <p align="center"><img src="pic.png" alt="i" width="40"></p>
+
+        # T
+
+        <table>
+          <tr><td><img src="pic.png" onerror="window.bad=1" onload="window.bad=1"></td><td><a href="second.md" id="editor" class="cm-gap">x</a></td></tr>
+        </table>
+
+        <style>body { display: none }</style><script>window.bad = 1</script>
+
+        <div align="center">
+
+        A <kbd>Ctrl</kbd> and <a href="second.md"><img src="pic.png"></a> <img src="none.png"> end
+
+        </div>
+
+        last
+
+        """
+    let shownPage = await openDocument(folder.appendingPathComponent("strona.md"), written)
+    let look = """
+        const v = window.markpad.view, q = (s) => [...document.querySelectorAll(s)];
+        const got = { caret: v.state.doc.lineAt(v.state.selection.main.head).text,
+          pictures: q('.cm-rendered-html img, .cm-rendered-picture img').filter((i) => i.naturalWidth === 200).length,
+          middle: (() => { const i = q('.cm-rendered-html img')[0].getBoundingClientRect(), c = v.contentDOM.getBoundingClientRect(); return i.left - c.left > 100; })(),
+          safe: !window.bad && document.body.offsetHeight > 0 && q('.cm-rendered-html [id], .cm-rendered-html [class], .cm-rendered-html style, .cm-rendered-html script').length === 0,
+          source: q('.cm-html-source').map((e) => e.textContent.slice(0, 5)).join(), kbd: q('.cm-content kbd').map((e) => e.textContent).join(),
+          line: q('.cm-line').find((l) => l.textContent.includes('Ctrl'))?.textContent, broken: q('.cm-image-broken').map((e) => e.dataset.href).join(),
+          links: q('.cm-content [data-href]:not(.cm-image-broken)').map((e) => e.dataset.href).join() };
+        const cell = q('.cm-rendered-html td')[1];
+        cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        got.click = v.state.doc.lineAt(v.state.selection.main.head).text + (q('.cm-rendered-html table').length ? ' closed' : ' open');
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+        got.back = q('.cm-rendered-html table').length;
+        return JSON.stringify(got);
+        """
+    save(try? await shownPage.web.takeSnapshot(configuration: nil), out.appendingPathComponent("html.png"))
+    let raw = String(describing: await js(shownPage, look) ?? "-")
+    let seenPage = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] ?? [:]
+    let expected: [String: Any] = ["caret": "# T", "pictures": 3, "middle": true, "safe": true, "source": "<styl,<div ,</div", "kbd": "Ctrl",
+                                   "broken": "none.png", "links": "second.md", "click": "<table> open", "back": 1]
+    let wrong = expected.filter { "\($0.value)" != "\(seenPage[$0.key] ?? "-")" && ($0.value as? NSObject) != (seenPage[$0.key] as? NSObject) }.keys.sorted()
+    check(wrong.isEmpty && shownPage.markdown?.file.text == written, "HTML is shown as a page, and nothing in it runs: \(wrong) \(raw)")
 }

@@ -405,6 +405,30 @@ export async function selftest(context) {
     await inEditor(d, 'void m.gotoLine(3)');
     check(await until(() => inEditor(d, "[...w.document.querySelectorAll('.cm-image img')].some(i => i.naturalWidth === 40)"), 'image'), 'image through markpad://file');
     check(await until(() => inEditor(d, "!!w.document.querySelector('.cm-rendered-mermaid svg') && !!w.document.querySelector('.katex')"), 'diagram'), 'math and diagram rendered');
+    step('html');
+    await openPath(file('page.md', '<p align="center"><img src="pic.png" alt="i" width="40"></p>\n\n# T\n\n<table>\n  <tr><td><img src="pic.png" onerror="window.bad=1" onload="window.bad=1"></td><td><a href="second.md" id="editor" class="cm-gap">x</a></td></tr>\n</table>\n\n<style>body { display: none }</style><script>window.bad = 1</script>\n\n<div align="center">\n\nA <kbd>Ctrl</kbd> and <a href="second.md"><img src="pic.png"></a> <img src="none.png"> end\n\n</div>\n\nlast\n'), { from: d });
+    await loaded(d);
+    await until(() => inEditor(d, "w.document.querySelectorAll('.cm-image-broken').length === 1 && [...w.document.querySelectorAll('.cm-rendered-html img, .cm-rendered-picture img')].filter((i) => i.naturalWidth === 40).length === 3"), 'pictures in html');
+    const page = await inEditor(d, `(() => { const v = w.markpad.view, q = (s) => [...w.document.querySelectorAll(s)];
+        const got = { caret: v.state.doc.lineAt(v.state.selection.main.head).text,
+          pictures: q('.cm-rendered-html img, .cm-rendered-picture img').filter((i) => i.naturalWidth === 40).length,
+          middle: (() => { const i = q('.cm-rendered-html img')[0].getBoundingClientRect(), c = v.contentDOM.getBoundingClientRect(); return i.left - c.left > 100; })(),
+          safe: !w.bad && w.document.body.offsetHeight > 0 && q('.cm-rendered-html [id], .cm-rendered-html [class], .cm-rendered-html style, .cm-rendered-html script').length === 0,
+          source: q('.cm-html-source').map((e) => e.textContent.slice(0, 5)).join(), kbd: q('.cm-content kbd').map((e) => e.textContent).join(),
+          line: q('.cm-line').find((l) => l.textContent.includes('Ctrl'))?.textContent, broken: q('.cm-image-broken').map((e) => e.dataset.href).join(),
+          links: q('.cm-content [data-href]:not(.cm-image-broken)').map((e) => e.dataset.href).join() };
+        const cell = q('.cm-rendered-html td')[1];
+        cell.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        got.click = v.state.doc.lineAt(v.state.selection.main.head).text + (q('.cm-rendered-html table').length ? ' closed' : ' open');
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+        got.back = q('.cm-rendered-html table').length;
+        return got; })()`);
+    check(JSON.stringify(page) === JSON.stringify({ caret: '# T', pictures: 3, middle: true, safe: true, source: '<styl,<div ,</div', kbd: 'Ctrl', line: page.line, broken: 'none.png', links: 'second.md', click: '<table> open', back: 1 })
+      && /^A Ctrl and\s+.*none\.png\s+end$/.test(page.line), `HTML is shown as a page, and nothing in it runs: ${JSON.stringify(page)}`);
+    // Chromium reports the refused onload and onerror of this page: that is the point here, and an error anywhere else
+    errors.splice(0, Infinity, ...errors.filter((e) => !e.includes('inline event handler')));
+    await openPath(doc, { from: d });
+    await loaded(d);
     step('export');
     for (const [kind, magic] of [['html', '<!doctype html>'], ['bare', '<!doctype html>'], ['pdf', '%PDF-'], ['png', '\x89PNG']]) {
       const to = path.join(home, `export-${kind}.${kind === 'bare' ? 'html' : kind}`);

@@ -180,6 +180,24 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 
 .cm-rendered-math, .cm-rendered-mermaid { display: flow-root; text-align: center; padding: 4px 0; overflow-x: auto; cursor: text; }
 .cm-rendered-mermaid svg { max-width: 100%; height: auto; }
+/* HTML in the text; contain keeps it inside its own box, whatever its styles say */
+.cm-rendered-html { display: flow-root; contain: layout paint; overflow-x: auto; white-space: normal; cursor: text; }
+.cm-rendered-picture { display: inline-block; max-width: 100%; vertical-align: middle; contain: layout paint; }
+.cm-rendered-html > :first-child { margin-top: 0; }
+.cm-rendered-html > :last-child { margin-bottom: 0; }
+.cm-html-source { white-space: pre-wrap; color: var(--muted); }
+:is(.cm-rendered-html, .cm-rendered-picture) img { max-width: 100%; vertical-align: middle; }
+:is(.cm-rendered-html, .cm-rendered-picture) img[width][height] { height: auto; }
+.cm-rendered-html a { color: var(--link); }
+.cm-rendered-html :is(h1, h2, h3, h4, h5, h6) { font-family: var(--heading-font); font-weight: var(--heading-weight); color: var(--heading); line-height: 1.3; margin: 0.6em 0; }
+.cm-rendered-html h1 { font-size: 2.25em; }
+.cm-rendered-html h2 { font-size: 1.75em; }
+.cm-rendered-html h3 { font-size: 1.5em; }
+.cm-rendered-html h4 { font-size: 1.25em; }
+.cm-rendered-html table { border-collapse: collapse; }
+.cm-rendered-html :is(th, td) { border: 1px solid var(--line); padding: 6px 13px; }
+.cm-rendered-html :is(pre, code), .cm-content kbd { font-family: var(--mono); font-size: 0.9em; }
+.cm-content kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--block-bg); }
 .cm-render-error { color: #d33; font-family: var(--mono); font-size: 13px; white-space: pre-wrap; text-align: left; }
 
 /* padding, not margin: CodeMirror cannot measure vertical margins of block widgets */

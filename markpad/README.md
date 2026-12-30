@@ -156,7 +156,9 @@ When another program changes a file that has unsaved changes here, you can choos
 - A table with a row that has more cells than its header (often because of a `|` without `\` in a cell) is shown
   as text, so that editing loses nothing.
 - A document over 1,000,000 characters opens in source mode, without the preview.
-- Raw HTML is not rendered in the editor. There is no pasting of pictures and no spell check.
+- HTML in a document is shown as a page (pictures, tables, centred text, `<kbd>`…) until you click it. Scripts, forms,
+  video and `<style>` never run, and `<br>` inside a line stays visible as text.
+- There is no pasting of pictures and no spell check.
 - A very long document cannot be saved as PNG (you get a message); use PDF.
 - Very large files (many MB) may respond more slowly.
 
