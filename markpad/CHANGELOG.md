@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (not released yet)
+## 0.1.1 (2026-12-30)
 
 - Words in narrow table columns stay whole, in HTML tables too; a table that is too wide scrolls sideways.
 - Table cells are centered vertically, with more space above and below a table.
