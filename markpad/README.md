@@ -19,7 +19,15 @@ A Markdown editor for macOS, Windows and Linux. You see the finished document wh
 
 ## Get it running
 
-There is no download yet: for now you run Markpad from its source code. You need [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer (npm comes with it).
+Download the installer for your system and open it:
+
+- **macOS** 15 or newer, Apple Silicon: [Markpad-0.1.0.pkg](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.1.0/Markpad-0.1.0.pkg), signed and notarized by Apple.
+- **Windows** 10 or 11, 64-bit: [Markpad-0.1.0-windows-x64.exe](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.1.0/Markpad-0.1.0-windows-x64.exe). It is not signed, so Windows may warn about an unknown publisher: click "More info", then "Run anyway".
+- **Ubuntu** 24.04, 64-bit: [Markpad-0.1.0-linux-x64.deb](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.1.0/Markpad-0.1.0-linux-x64.deb). Install it with `sudo apt install ./Markpad-0.1.0-linux-x64.deb` in the folder with the file.
+
+### From the source code
+
+You need [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer (npm comes with it).
 
     git clone https://github.com/LukaszRemkowicz/tools.git
     cd tools/markpad
@@ -158,6 +166,6 @@ The Mac installer needs two certificates from Apple, "Developer ID Application" 
 
 The number is in one place, the `version` field in `web/package.json`; all three scripts read it, and the program shows it under "About Markpad". `./build_macos.sh 0.2.0` writes a new number and builds.
 
-- **0.1.0** (not released yet): the first version.
+- **0.1.0**: the first version.
 
 The themes are our own CSS, inspired by the look of Typora's. The Open Sans, Merriweather, Lato and Vollkorn fonts come from @fontsource under the OFL license.
