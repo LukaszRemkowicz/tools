@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; frame-src markpad://app; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<aside id="sidebar">
+  <div id="tabs" role="tablist"><button data-tab="0" role="tab"></button><button data-tab="1" role="tab"></button><button data-tab="2" role="tab"></button></div>
+  <div id="tree" class="page" role="tree"></div>
+  <div id="outline" class="page" hidden></div>
+  <div id="search" class="page" hidden>
+    <input id="query" type="search">
+    <div id="scope" class="small"></div>
+    <div id="status" class="small"></div>
+    <div id="hits"></div>
+  </div>
+  <footer id="filters">
+    <label><input type="checkbox" id="markdownOnly"><span></span></label>
+    <label><input type="checkbox" id="showHidden"><span></span></label>
+  </footer>
+</aside>
+<div id="handle"></div>
+<div id="main">
+  <header id="strip">
+    <button id="counter"><span></span><svg viewBox="0 0 10 10" class="chevron"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button>
+    <div id="language" role="group"><button data-english="false">PL</button><button data-english="true">EN</button></div>
+    <button id="outlineButton" class="icon"><svg viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path class="dots" d="M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg></button>
+    <button id="sidebarButton" class="icon"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+    <button id="appearance" class="icon"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path class="fill" d="M8 2a6 6 0 0 0 0 12z"/></svg></button>
+    <button id="plus" class="icon"><svg viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"/></svg></button>
+  </header>
+  <div id="big" class="small" hidden></div>
+  <iframe id="editor" title="Markpad"></iframe>
+</div>
+<dialog id="ask">
+  <form method="dialog">
+    <label id="askTitle" for="askName"></label>
+    <input id="askName" autocomplete="off">
+    <div class="buttons"><button type="button" value="no"></button><button type="button" value="yes"></button></div>
+  </form>
+</dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <header><b id="settingsTitle"></b><button id="settingsClose" class="icon"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
+  <iframe id="settingsPage"></iframe>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- build_macos.sh fills in @VERSION@. -->
+<installer-gui-script minSpecVersion="2">
+    <title>Markpad</title>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <volume-check><allowed-os-versions><os-version min="15.0"/></allowed-os-versions></volume-check>
+    <installation-check script="appIsRunning()"/>
+    <script><![CDATA[
+function appIsRunning() {
+    if (system.applications.fromIdentifier('local.markpad')) {
+        my.result.type = 'Fatal';
+        my.result.title = 'Markpad jest otwarty';
+        my.result.message = 'Zamknij Markpada i otwórz instalator jeszcze raz.';
+        return false;
+    }
+    return true;
+}
+]]></script>
+    <choices-outline><line choice="default"/></choices-outline>
+    <choice id="default" title="Markpad"><pkg-ref id="local.markpad"/></choice>
+    <pkg-ref id="local.markpad" version="@VERSION@" onConclusion="none">component.pkg</pkg-ref>
+</installer-gui-script>

@@ -1,0 +1,126 @@
+{
+  "name": "markpad",
+  "productName": "Markpad",
+  "version": "0.0.0",
+  "description": "Markpad: a local WYSIWYG Markdown editor",
+  "author": "Lukasz Remkowicz",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "selftest": "electron . --selftest"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "local.markpad",
+    "productName": "Markpad",
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "selftest.js",
+      "src/**",
+      "shell/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../web/dist",
+        "to": "web"
+      },
+      {
+        "from": "../assets/icon.png",
+        "to": "icon.png"
+      }
+    ],
+    "icon": "../assets/icon.png",
+    "electronLanguages": [
+      "pl",
+      "en-US"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown",
+        "description": "Markdown",
+        "mimeType": "text/markdown",
+        "role": "Editor"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Markpad-${version}-windows-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "pl_PL",
+        "en_US"
+      ],
+      "multiLanguageInstaller": true,
+      "include": "installer.nsh"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Office",
+      "executableName": "markpad",
+      "maintainer": "Lukasz Remkowicz <LukaszRemkowicz@users.noreply.github.com>",
+      "artifactName": "Markpad-${version}-linux-x64.${ext}",
+      "synopsis": "Markdown editor",
+      "desktop": {
+        "entry": {
+          "Name": "Markpad",
+          "Comment": "Local WYSIWYG Markdown editor",
+          "Comment[pl]": "Lokalny edytor Markdown"
+        }
+      },
+      "icon": "../app/Markpad.icns",
+      "syncDesktopName": true
+    },
+    "deb": {
+      "packageName": "markpad",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2t64 | libasound2",
+        "libgbm1"
+      ]
+    }
+  },
+  "homepage": "https://github.com/LukaszRemkowicz/tools",
+  "desktopName": "markpad.desktop"
+}
