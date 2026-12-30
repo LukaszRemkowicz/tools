@@ -93,6 +93,7 @@ final class PrintPage: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         finish(error)
     }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(WKError(.webContentProcessTerminated)) }
     private func finish(_ error: Error?) {
         if let error { loading?.resume(throwing: error) } else { loading?.resume() }
         loading = nil
@@ -167,6 +168,8 @@ private func runPandoc(_ pandoc: String, _ arguments: [String], input: URL, fold
     process.standardError = errors
     process.standardOutput = FileHandle.nullDevice
     try process.run()
+    // a picture on a server that never answers would hold the export for ever
+    DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if process.isRunning { process.terminate() } }
     let message = errors.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     if process.terminationStatus != 0 {

@@ -274,8 +274,49 @@ function outdent(state, line, pos, item) {
   if (parent?.name !== 'ListItem' || state.doc.lineAt(parent.from).number === line.number) return null;
   const own = node.getChild('ListMark'), above = parent.getChild('ListMark');
   const indent = blankMarkers(state.doc.sliceString(state.doc.lineAt(above.from).from, above.from));
-  return { changes: { from: line.from, to: own.from, insert: indent }, selection: { anchor: pos - (own.from - line.from) + indent.length },
+  const changes = [{ from: line.from, to: own.from, insert: indent }];
+  const digits = /^\d+/.exec(state.sliceDoc(own.from, own.to))?.[0], number = parseInt(state.sliceDoc(above.from, above.to), 10);
+  if (digits && number >= 0 && current.ordered !== 'one') {
+    changes.push({ from: own.from, to: own.from + digits.length, insert: String(number + 1) });
+    pos += String(number + 1).length - digits.length;
+  }
+  return { changes, selection: { anchor: pos - (own.from - line.from) + indent.length },
     scrollIntoView: true, userEvent: 'delete.backward' };
+}
+
+/** Transaction for Tab in a list: the item goes under the one above it. Null outside a list; without an item above, nothing changes. */
+export function indentSpec(state) {
+  const { head, empty } = state.selection.main, line = state.doc.lineAt(head);
+  const mark = state.field(blockModel).lines.get(line.number)?.marker;
+  if (!empty || !mark || /\t/.test(line.text)) return null;
+  const node = listItem(state, mark.from);
+  let above = node?.prevSibling;
+  while (above?.name === 'QuoteMark') above = above.prevSibling;
+  const own = node?.getChild('ListMark');
+  if (!own || above?.name !== 'ListItem') return { selection: { anchor: head } };
+  const column = own.from - line.from, wide = above.getChild('ListMark'), first = state.doc.lineAt(wide.from);
+  const need = /^[ \t]*/.exec(first.text.slice(wide.to - first.from))[0].length + wide.to - first.from - column;
+  // the chosen indent when it nests; four more than needed would make it code
+  const pad = ' '.repeat(current.indent >= need && current.indent < need + 4 ? current.indent : need);
+  const changes = [];
+  for (let n = line.number; n <= state.doc.lineAt(node.to).number; n++) {
+    const each = state.doc.line(n);
+    if (each.length > column) changes.push({ from: each.from + column, insert: pad });
+  }
+  const digits = /^\d+/.exec(state.sliceDoc(own.from, own.to))?.[0];
+  if (digits) {
+    // a list that starts inside a paragraph has to start with 1
+    const last = above.lastChild?.name === 'OrderedList' && above.lastChild.lastChild?.getChild('ListMark');
+    const number = last && current.ordered !== 'one' ? parseInt(state.sliceDoc(last.from, last.to), 10) + 1 : 1;
+    changes.push({ from: own.from, to: own.from + digits.length, insert: String(number) });
+  }
+  return { changes, scrollIntoView: true, userEvent: 'input.indent' };
+}
+
+/** Shift+Tab in a list: one level out, like Backspace at its start. */
+export function dedentSpec(state) {
+  const { head, empty } = state.selection.main, line = state.doc.lineAt(head);
+  return empty ? outdent(state, line, head, state.field(blockModel).lines.get(line.number)) : null;
 }
 
 /** Transaction for Enter, or null to leave it to the Markdown list/quote handling. */
@@ -520,6 +561,7 @@ export const liveBlocks = [
   blockDecorations,
   caretGuard,
   Prec.highest(keymap.of([
+    { key: 'Tab', run: run(indentSpec), shift: run(dedentSpec) },
     { key: 'Enter', run: run(enterSpec) },
     { key: 'Shift-Enter', run: newline },
     { key: 'Backspace', run: run(backspaceSpec), shift: guarded(false, deleteCharBackward) },

@@ -214,10 +214,13 @@ function createWindow() {
 async function confirmClose(d) {
   await lock(d, true);
   await pull(d);
-  if (!dirty(d)) return true;
+  // deleted by another program: this window may hold the last copy
+  const gone = d.path && d.text && !await fs.promises.access(d.path).then(() => true, () => false);
+  if (!dirty(d) && !gone) return true;
   ui.present(d.win);
   const answer = await ui.box(d.win, {
-    type: 'question', message: L(`Zachować zmiany w dokumencie „${nameOf(d)}”?`, `Save the changes to “${nameOf(d)}”?`),
+    type: 'question', message: gone ? L(`Pliku „${nameOf(d)}” nie ma już na dysku. Zachować go ponownie?`, `The file “${nameOf(d)}” is no longer on the disk. Save it again?`)
+      : L(`Zachować zmiany w dokumencie „${nameOf(d)}”?`, `Save the changes to “${nameOf(d)}”?`),
     buttons: [L('Zachowaj', 'Save'), L('Nie zachowuj', 'Don’t Save'), L('Anuluj', 'Cancel')], defaultId: 0, cancelId: 2,
   });
   if (answer === 1) return true;

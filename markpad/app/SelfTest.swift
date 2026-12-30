@@ -844,6 +844,19 @@ private func checkSearchPanel(_ wc: EditorWindowController, folder: URL, out: UR
     let panel = wc.sidebar.search
     check(panel.scope?.lastPathComponent == "szukaj", "search scope is the folder of the open file: \(panel.scope?.path ?? "-")")
     check(panel.rows.isEmpty && !panel.running, "nothing is scanned before Enter")
+    // a search that is replaced while it reads a file must not bring its results into the next one
+    let big = tree.appendingPathComponent("duży.md")
+    try? Data((String(repeating: "zwykły wiersz tekstu\n", count: 200_000) + "jabłko\n").utf8).write(to: big)
+    panel.field.stringValue = "jabłko"
+    panel.start()
+    await wait(0.05)
+    let reading = panel.running && panel.rows.isEmpty
+    panel.field.stringValue = "tego nie ma"
+    panel.start()
+    _ = await until { !panel.running }
+    await wait(1)
+    check(reading && panel.rows.isEmpty, "a replaced search leaves no results: \(reading) \(panel.rows.count)")
+    try? FileManager.default.removeItem(at: big)
     panel.field.stringValue = "igla"
     panel.start()
     check(await until { !panel.running } && panel.rows.count == 2, "search results arrive: \(panel.rows.count)")

@@ -178,5 +178,6 @@ export async function exportDocument({ kind, destination, source, text, renderHT
 
 /** The system print dialog for the page: it stays open as long as the user likes. */
 export async function printHTML(html, folder) {
-  await withPage(html, folder, (contents) => new Promise((done) => contents.print({ printBackground: true }, () => done())), { limit: 0 });
+  await withPage(html, folder, (contents) => new Promise((done, fail) => contents.print({ printBackground: true },
+    (ok, reason) => (ok || /cancel/i.test(reason) ? done() : fail(new Error(reason))))), { limit: 0 });
 }

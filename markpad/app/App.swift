@@ -145,6 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             controller.settle { waiting.leave() }
         }
         waiting.notify(queue: .main) {
+            // only documents with changes are reviewed
+            for case let document as MarkdownDocument in NSDocumentController.shared.documents where document.isGone { document.updateChangeCount(.changeDone) }
             NSDocumentController.shared.reviewUnsavedDocuments(
                 withAlertTitle: nil, cancellable: true, delegate: self,
                 didReviewAllSelector: #selector(self.documentController(_:didReviewAll:contextInfo:)), contextInfo: nil)

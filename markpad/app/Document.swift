@@ -53,6 +53,9 @@ final class MarkdownDocument: NSDocument {
         fileURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
     }
 
+    /// Deleted by another program: the window may hold the last copy.
+    var isGone: Bool { fileURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true && !file.text.isEmpty }
+
     // Cmd+S, closing, swapping and quitting are the user asking, so they get the question again
     override func save(_ sender: Any?) {
         declined = nil
@@ -61,7 +64,26 @@ final class MarkdownDocument: NSDocument {
 
     override func canClose(withDelegate delegate: Any, shouldClose: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         declined = nil
-        let ask = { super.canClose(withDelegate: delegate, shouldClose: shouldClose, contextInfo: contextInfo) }
+        let close = { super.canClose(withDelegate: delegate, shouldClose: shouldClose, contextInfo: contextInfo) }
+        let ask = {
+            guard self.isGone, let window = self.windowControllers.first?.window else { return close() }
+            let name = self.fileURL?.lastPathComponent ?? ""
+            let alert = NSAlert()
+            alert.messageText = L("Pliku „\(name)” nie ma już na dysku. Zachować go ponownie?", "The file “\(name)” is no longer on the disk. Save it again?")
+            alert.addButton(withTitle: L("Zachowaj", "Save"))
+            alert.addButton(withTitle: L("Nie zachowuj", "Don’t Save"))
+            alert.addButton(withTitle: L("Anuluj", "Cancel")).keyEquivalent = "\u{1b}"
+            alert.beginSheetModal(for: window) { response in
+                alert.window.orderOut(nil)
+                if response == .alertThirdButtonReturn {
+                    guard let target = delegate as? NSObject, let shouldClose else { return }
+                    typealias Reply = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+                    return unsafeBitCast(target.method(for: shouldClose), to: Reply.self)(target, shouldClose, self, false, contextInfo)
+                }
+                self.updateChangeCount(response == .alertFirstButtonReturn ? .changeDone : .changeCleared)
+                close()
+            }
+        }
         // what was typed last may still be on its way: whether there is anything to save depends on it
         guard let editor = windowControllers.first as? EditorWindowController else { return ask() }
         editor.settle(ask)

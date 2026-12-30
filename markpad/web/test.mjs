@@ -13,15 +13,15 @@ await build({
     contents: "export * from './editor.js'; export * from './export.js'; export { EditorState, EditorSelection } from '@codemirror/state';"
       + "export { insertBracket } from '@codemirror/autocomplete';export { ensureSyntaxTree } from '@codemirror/language';export { undo, history } from '@codemirror/commands';"
       + "export { parseCellInline, findCurrentTableRange, parseTable, serializeTable, splitRowCells } from './node_modules/@atomic-editor/editor/dist/table-widget.js';"
-      + "export { liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec } from './live.js';export { current, clean, DEFAULTS, SECTIONS } from './options.js';export { smartSpec, markSpec, emojiSource, typing } from './typing.js';"
+      + "export { liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec } from './live.js';export { current, clean, DEFAULTS, SECTIONS } from './options.js';export { smartSpec, markSpec, emojiSource, typing } from './typing.js';"
       + "export { insertNewlineContinueMarkup } from '@codemirror/lang-markdown';export { CompletionContext } from '@codemirror/autocomplete';",
-    resolveDir: '.',
+    resolveDir: process.cwd(),
   },
-  outfile: out, bundle: true, format: 'esm', platform: 'node', plugins: [patches],
+  absWorkingDir: process.cwd(), outfile: out, bundle: true, format: 'esm', platform: 'node', plugins: [patches],
   external: ['mermaid', 'katex'], logLevel: 'error',
 });
 const { visibleText, count, ensureSyntaxTree, undo, history, parseTable, serializeTable, splitRowCells, findCurrentTableRange, EditorState, EditorSelection, documentExtensions, formatSpec, headings, outline, linkAt, alerts, exportHTML, insertBracket, parseCellInline,
-  liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, current, clean, DEFAULTS, SECTIONS, smartSpec, markSpec, emojiSource, typing, markdownSyntax, textRules, insertNewlineContinueMarkup, CompletionContext } = await import(out);
+  liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec, tagPairs, current, clean, DEFAULTS, SECTIONS, smartSpec, markSpec, emojiSource, typing, markdownSyntax, textRules, insertNewlineContinueMarkup, CompletionContext } = await import(out);
 
 const state = (doc, anchor = 0, head = anchor) =>
   EditorState.create({ doc, selection: EditorSelection.single(anchor, head), extensions: documentExtensions });
@@ -350,6 +350,30 @@ assert.equal(after(enterSpec, '> a\n> |^'), '> a\n\n|^');
 assert.equal(after(enterSpec, '> > a\n> > |^'), '> > a\n>\n> |^');
 assert.equal(after(enterSpec, '- a\r\n- |^\r\n'), '- a\r\n\n|^\r\n');
 
+{ // Tab and Shift+Tab in lists
+  const at = (doc) => { const a = doc.indexOf('|'); return EditorState.create({ doc: doc.replace('|', ''), selection: { anchor: a }, extensions: [documentExtensions, liveBlocks] }); };
+  const text = (s) => s.sliceDoc(0, s.selection.main.head) + '|' + s.sliceDoc(s.selection.main.head);
+  for (const [from, to, back] of [
+    ['1. a\n2. b|', '1. a\n   1. b|', '1. a\n2. b|'], ['- a\n- |', '- a\n  - |', '- a\n- |'], ['- a\n- b|\n  - c', '- a\n  - b|\n    - c'],
+    ['1. a\n   1. x\n2. b|', '1. a\n   1. x\n   2. b|', '1. a\n   1. x\n2. b|'], ['9. a\n10. b|', '9. a\n   1. b|', '9. a\n10. b|'],
+    ['> 1. a\n> 2. b|', '> 1. a\n>    1. b|'], ['- a|', '- a|'],
+  ]) {
+    const s = at(from), next = s.update(indentSpec(s)).state;
+    assert.equal(text(next), to, `Tab: ${from}`);
+    if (from !== to) assert.ok(next.field(blockModel).lines.get(s.doc.lineAt(s.selection.main.head).number).l > s.field(blockModel).lines.get(s.doc.lineAt(s.selection.main.head).number).l, `nested: ${from}`);
+    if (back) assert.equal(text(next.update(dedentSpec(next)).state), back, `Shift+Tab: ${to}`);
+  }
+  assert.equal(indentSpec(at('text|')), null);
+}
+{ // pairs of HTML tags, and a lot of tags without one
+  const doc = 'a <b>x <i>y</i> <b>z</b> <br> </kbd> w\n', s = state(doc), parent = ensureSyntaxTree(s, s.doc.length, 1000).topNode.firstChild;
+  assert.deepEqual([...tagPairs(s, parent)].map(([a, b]) => doc.slice(a, b.to)), ['<i>y</i>', '<b>z</b>']);
+  const many = state('<b>x '.repeat(16000)), tree = ensureSyntaxTree(many, many.doc.length, 5000), start = performance.now();
+  assert.equal(tagPairs(many, tree.topNode.firstChild).size, 0);
+  assert.ok(performance.now() - start < 1000, 'unclosed tags take no time');
+}
+assert.equal(count(visibleText(state('<table>\n<tr><td width="50%">two words</td></tr>\n</table>\n'))).words, 2, 'HTML is counted without its tags');
+assert.match(await exportHTML('<p><a href="\\\\[a">x</a></p>\n\n[y](\\\\[b)\n', { slug, linkBase: 'file:///d/' }), /x<\/a>/, 'a broken address does not stop the export');
 console.log(`OK: ${Object.keys(tricky).length} round trips, commands, table alignment, outline, links, cells, auto pairs, alerts, HTML export, WYSIWYG caret/Enter/Backspace`);
 
 // counts of the visible text

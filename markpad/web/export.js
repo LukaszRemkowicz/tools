@@ -12,8 +12,10 @@ const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const unescape = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
 
 // anything without a scheme, host or fragment is relative to the document's folder
-const rebase = (url, base) =>
-  (base && url && !/^([a-z][a-z0-9+.-]*:|#|\/\/)/i.test(url) ? new URL(url.replace(/^<|>$/g, ''), base).href : url);
+const rebase = (url, base) => {
+  if (!base || !url || /^([a-z][a-z0-9+.-]*:|#|\/\/)/i.test(url)) return url;
+  try { return new URL(url.replace(/^<|>$/g, ''), base).href; } catch { return url; } // not an address: as written
+};
 
 const math = {
   name: 'math',

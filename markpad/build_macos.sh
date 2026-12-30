@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 APP="${APP:-build/Markpad.app}"
-if pgrep -f "$PWD/$APP/Contents/MacOS/Markpad" > /dev/null; then echo "Markpad is open: quit it and run this again." >&2; exit 1; fi
+if ps -axww -o comm= | grep -qxF "$PWD/$APP/Contents/MacOS/Markpad"; then echo "Markpad is open: quit it and run this again." >&2; exit 1; fi
 [ $# -eq 0 ] || (cd web && npm version "$1" --no-git-tag-version --allow-same-version)
 VERSION=$(node -p 'require("./web/package.json").version')   # single source: package.json
 [ web/node_modules/.package-lock.json -nt web/package-lock.json ] || (cd web && npm ci --ignore-scripts --legacy-peer-deps)

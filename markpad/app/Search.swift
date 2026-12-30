@@ -78,6 +78,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private let status = NSTextField(labelWithString: "")
     private let table = NSTableView()
     private var task: Task<Void, Never>?
+    private var turn = 0  // which search: the main thread cannot ask the task whether it was cancelled
     private(set) var scope: URL?
     /// File headers (nil) followed by their hits.
     private(set) var rows: [(url: URL, hit: SearchHit?)] = []
@@ -155,6 +156,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     func cancel() {
         task?.cancel()
         task = nil
+        turn += 1
         running = false
     }
 
@@ -166,16 +168,16 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         guard let scope, !query.isEmpty else { return status.stringValue = "" }
         status.stringValue = L("Szukam…", "Searching…")
         running = true
+        let mine = turn
         task = Task.detached { [weak self] in
             let capped = searchFolder(scope, query, hidden: hidden, cancelled: { Task.isCancelled }) { hits in
                 DispatchQueue.main.sync {
-                    guard !Task.isCancelled, let self else { return }
+                    guard let self, self.turn == mine else { return }
                     self.append(hits)
                 }
             }
-            let cancelled = Task.isCancelled
             await MainActor.run { [weak self] in
-                guard !cancelled, let self else { return }
+                guard let self, self.turn == mine else { return }
                 self.running = false
                 let count = self.rows.filter { $0.hit != nil }.count
                 self.status.stringValue = capped ? L("Pierwsze \(searchLimit) dopasowań, zawęź wyszukiwanie", "First \(searchLimit) matches, narrow your search")

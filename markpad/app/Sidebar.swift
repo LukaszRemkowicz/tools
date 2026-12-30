@@ -473,10 +473,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     /// Open documents under `url` are saved first, then detached so autosave cannot bring the file back.
     func moveToTrash(_ url: URL) {
-        let path = url.standardizedFileURL.path
+        // by where the names lead, whatever their case; the item itself is not followed, only its folder
+        func real(_ url: URL) -> String { url.resolvingSymlinksInPath().path.lowercased() }
+        let path = real(url.deletingLastPathComponent()) + "/" + url.lastPathComponent.lowercased()
         var pending = editorControllers.filter {
-            let open = $0.markdown?.fileURL?.standardizedFileURL.path
-            return open == path || open?.hasPrefix(path + "/") == true
+            guard let open = $0.markdown?.fileURL else { return false }
+            return [real(open), real(open.deletingLastPathComponent()) + "/" + open.lastPathComponent.lowercased()]
+                .contains { $0 == path || $0.hasPrefix(path + "/") }
         }
         var held: [EditorWindowController] = []
         func saveNext() {

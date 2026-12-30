@@ -249,6 +249,25 @@ private func repairs(_ folder: URL) async {
     let took = Date().timeIntervalSince(start)
     check(took > 2.5 && took < 6 && disk(path("zawieszony.md")) == "start\ndoszło", "a hung web process delays closing 3 s, no more: \(took)")
 
+    // a file deleted by another program: the window may hold the last copy
+    let lost = await openDocument(path("zniknie.md"), "ostatnia kopia\n")
+    try? FileManager.default.removeItem(at: path("zniknie.md"))
+    Dialogs.seen = []
+    lost.window?.performClose(nil)
+    await wait(1)
+    let stays = editorControllers.contains { $0 === lost } && disk(path("zniknie.md")).isEmpty
+    check(stays && Dialogs.seen == ["Pliku „zniknie.md” nie ma już na dysku. Zachować go ponownie? | Zachowaj | Nie zachowuj | Anuluj"],
+          "closing a document deleted outside asks: \(stays) \(Dialogs.seen)")
+    Dialogs.answer = "Zachowaj"
+    lost.window?.performClose(nil)
+    check(await until { !editorControllers.contains { $0 === lost } } && disk(path("zniknie.md")) == "ostatnia kopia\n", "and can bring the file back")
+    let dropped = await openDocument(path("zniknie.md"), "ostatnia kopia\n")
+    try? FileManager.default.removeItem(at: path("zniknie.md"))
+    Dialogs.answer = "Nie zachowuj"
+    dropped.window?.performClose(nil)
+    check(await until { !editorControllers.contains { $0 === dropped } } && disk(path("zniknie.md")).isEmpty, "or let it go")
+    Dialogs.answer = "Anuluj"
+
     // 8: the document that replaces a trashed one
     let trashed = await openDocument(path("kosz.md"), "do kosza\n")
     let bin = path("bin")
@@ -256,7 +275,10 @@ private func repairs(_ folder: URL) async {
     recycleFile = { url, done in
         do { try FileManager.default.moveItem(at: url, to: bin.appendingPathComponent(url.lastPathComponent)); done(nil) } catch { done(error) }
     }
-    trashed.sidebar.moveToTrash(path("kosz.md"))
+    // through a link to the folder: the same file under another name
+    let alias = path("skrót")
+    try? FileManager.default.createSymbolicLink(at: alias, withDestinationURL: path("kosz.md").deletingLastPathComponent())
+    trashed.sidebar.moveToTrash(alias.appendingPathComponent("kosz.md"))
     check(await until { trashed.markdown != nil && trashed.markdown?.fileURL == nil }, "trashing leaves an untitled document")
     await wait(1.5)
     _ = await js(trashed, typeAtEnd("po koszu"))

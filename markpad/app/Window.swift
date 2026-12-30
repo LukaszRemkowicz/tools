@@ -515,7 +515,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         guard leaving == nil, let markdown else { return }
         leaving = then
         // the round trip also guarantees that every earlier `change` message has arrived
-        js("window.markpad?.lock(true)") { _ in
+        settle(after: "window.markpad?.lock(true)") {
             markdown.canClose(withDelegate: self,
                               shouldClose: #selector(self.document(_:shouldClose:contextInfo:)), contextInfo: nil)
         }
@@ -530,7 +530,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
     /// Runs `then` once every change typed so far has arrived: a round trip, because messages keep their order.
     /// A web process that does not answer within 3 s is given up on; the last text received stands.
-    func settle(_ then: @escaping () -> Void) {
+    func settle(after script: String = "return 0", _ then: @escaping () -> Void) {
         guard ready else { return then() }
         var done = false
         let finish = {
@@ -538,7 +538,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
             done = true
             then()
         }
-        js("return 0") { _ in finish() }
+        js(script) { _ in finish() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: finish)
     }
 
@@ -576,7 +576,12 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         }
         leaveDocument { [weak self] left in
             guard let self else { return }
-            if left {
+            // the question may have taken long: another window may hold the file now
+            if left, let other = NSDocumentController.shared.document(for: url), other !== self.markdown {
+                self.unlock()
+                other.showWindows()
+                (other.windowControllers.first as? EditorWindowController)?.goto(line)
+            } else if left {
                 self.show(next)
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
                 // queued behind the load that `show` started

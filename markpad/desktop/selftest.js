@@ -294,6 +294,15 @@ export async function selftest(context) {
     seen.answers = [1];
     if (!w.win.isDestroyed()) await closeDocument(w);
 
+    step('deleted outside');
+    const lost = file('lost.md', 'the last copy\n');
+    w = await opened(lost, { newWindow: true });
+    fs.unlinkSync(lost);
+    seen.boxes.length = 0;
+    seen.answers = [2, 0];
+    check(!await closeDocument(w) && /nie ma już na dysku/.test(seen.boxes[0]?.message), 'closing a document deleted outside asks');
+    check(await closeDocument(w) && bytes(lost).toString() === 'the last copy\n', 'and can bring the file back');
+
     step('outside changes');
     const out = file('out.md', 'one\n');
     w = await opened(out, { newWindow: true });
@@ -406,7 +415,7 @@ export async function selftest(context) {
     check(await until(() => inEditor(d, "[...w.document.querySelectorAll('.cm-image img')].some(i => i.naturalWidth === 40)"), 'image'), 'image through markpad://file');
     check(await until(() => inEditor(d, "!!w.document.querySelector('.cm-rendered-mermaid svg') && !!w.document.querySelector('.katex')"), 'diagram'), 'math and diagram rendered');
     step('html');
-    await openPath(file('page.md', '<p align="center"><img src="pic.png" alt="i" width="40"></p>\n\n# T\n\n<table>\n  <tr><td><img src="pic.png" onerror="window.bad=1" onload="window.bad=1"></td><td><a href="second.md" id="editor" class="cm-gap">x</a></td></tr>\n</table>\n\n<style>body { display: none }</style><script>window.bad = 1</script>\n\n<div align="center">\n\nA <kbd>Ctrl</kbd> and <a href="second.md"><img src="pic.png"></a> <img src="none.png"> end\n\n</div>\n\nlast\n'), { from: d });
+    await openPath(file('page.md', '<p align="center"><img src="pic.png" alt="i" width="40"></p>\n\n# T\n\n<table>\n  <tr><td><img src="pic.png" onerror="window.bad=1" onload="window.bad=1"></td><td><a href="second.md" id="editor" class="cm-gap">x</a></td></tr>\n</table>\n\n<style>body { display: none }</style><script>window.bad = 1</script>\n\n<div align="center">\n\nA <kbd>Ctrl</kbd> and <a href="second.md"><img src="pic.png"></a> <img src="none.png"> end\n\n</div>\n\nA <a href="second.md"\n title="t">split tag</a>\n\n<div style="display: none">hidden</div>\n\nlast\n'), { from: d });
     await loaded(d);
     await until(() => inEditor(d, "w.document.querySelectorAll('.cm-image-broken').length === 1 && [...w.document.querySelectorAll('.cm-rendered-html img, .cm-rendered-picture img')].filter((i) => i.naturalWidth === 40).length === 3"), 'pictures in html');
     const page = await inEditor(d, `(() => { const v = w.markpad.view, q = (s) => [...w.document.querySelectorAll(s)];
@@ -423,7 +432,7 @@ export async function selftest(context) {
         v.dispatch({ selection: { anchor: v.state.doc.length } });
         got.back = q('.cm-rendered-html table').length;
         return got; })()`);
-    check(JSON.stringify(page) === JSON.stringify({ caret: '# T', pictures: 3, middle: true, safe: true, source: '<styl,<div ,</div', kbd: 'Ctrl', line: page.line, broken: 'none.png', links: 'second.md', click: '<table> open', back: 1 })
+    check(JSON.stringify(page) === JSON.stringify({ caret: '# T', pictures: 3, middle: true, safe: true, source: '<styl,<div ,</div,<div ', kbd: 'Ctrl', line: page.line, broken: 'none.png', links: 'second.md', click: '<table> open', back: 1 })
       && /^A Ctrl and\s+.*none\.png\s+end$/.test(page.line), `HTML is shown as a page, and nothing in it runs: ${JSON.stringify(page)}`);
     // Chromium reports the refused onload and onerror of this page: that is the point here, and an error anywhere else
     errors.splice(0, Infinity, ...errors.filter((e) => !e.includes('inline event handler')));

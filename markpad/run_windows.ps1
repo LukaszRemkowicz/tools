@@ -9,7 +9,7 @@ function Test-Packages {
     $done = Get-Item node_modules\.package-lock.json -Force -ErrorAction SilentlyContinue
     $done -and $done.LastWriteTime -gt (Get-Item package-lock.json).LastWriteTime
 }
-$files = @($args | ForEach-Object { (Resolve-Path $_).Path })
+$files = @($args | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 Push-Location $PSScriptRoot
 try {
     Set-Location web

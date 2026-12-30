@@ -294,14 +294,17 @@ class AlertTitle extends WidgetType {
   ignoreEvent() { return false; }
 }
 
-/** The tag that closes `open`, in the same piece of text. */
-function closing(state, open, name) {
-  let depth = 0;
-  for (let node = open; node; node = node.nextSibling) {
-    const tag = node.name === 'HTMLTag' && /^<(\/?)([a-z]+)/i.exec(state.sliceDoc(node.from, node.to));
-    if (tag && tag[2].toLowerCase() === name && !(depth += tag[1] ? -1 : 1)) return node;
+/** Inline tags of one piece of text that have a pair: where the opening one starts -> the closing one. */
+export function tagPairs(state, parent) {
+  const pairs = new Map(), waiting = {};
+  for (let node = parent.firstChild; node; node = node.nextSibling) {
+    const tag = node.name === 'HTMLTag' && INLINE_HTML.exec(state.sliceDoc(node.from, node.to));
+    if (!tag) continue;
+    const open = waiting[tag[2].toLowerCase()] ??= [];
+    if (!tag[1]) open.push(node.from);
+    else if (open.length) pairs.set(open.pop(), { from: node.from, to: node.to });
   }
-  return null;
+  return pairs;
 }
 
 // headings and GitHub alerts: classes on whole lines
@@ -320,6 +323,8 @@ const lineStyles = ViewPlugin.fromClass(class {
       }
     };
     const { from, to } = view.viewport;
+    const oneLine = (a, b) => state.doc.lineAt(a).to >= b; // a plugin may not hide a line break
+    let tagged = null, pairs;
     for (const h of headings(state, from, to)) {
       const last = state.doc.lineAt(h.to);
       // a setext underline has no row of its own
@@ -342,12 +347,16 @@ const lineStyles = ViewPlugin.fromClass(class {
           ranges.push(Decoration.line({ class: 'cm-numbered', attributes: { 'data-line': String(n - first) } }).range(state.doc.line(n).from));
         }
       } else if (name === 'Paragraph' && current.paragraphIndent && node.parent.name === 'Document') lines(a, a, () => 'cm-indented');
-      const open = name === 'HTMLTag' && INLINE_HTML.exec(state.sliceDoc(a, b));
-      if (open) {
-        const tagName = open[1].toLowerCase(), end = closing(state, node, tagName);
-        if (!end) return;
-        const href = tagName === 'a' && /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(state.sliceDoc(a, b));
-        ranges.push(Decoration.mark(tagName === 'a' ? { class: 'cm-rendered-link', attributes: href ? { 'data-href': href[1] ?? href[2] } : {} } : { tagName }).range(a, end.to));
+      if (name === 'HTMLTag') {
+        const { parent } = node, source = state.sliceDoc(a, b);
+        if (tagged !== parent.from) { tagged = parent.from; pairs = tagPairs(state, parent); }
+        const end = pairs.get(a);
+        if (!end || !oneLine(a, b) || !oneLine(end.from, end.to)) return;
+        const tagName = INLINE_HTML.exec(source)[2].toLowerCase();
+        const tag = document.createElement('template');
+        tag.innerHTML = source;
+        const href = tagName === 'a' && tag.content.firstChild?.getAttribute('href');
+        ranges.push(Decoration.mark(tagName === 'a' ? { class: 'cm-rendered-link', attributes: href ? { 'data-href': href } : {} } : { tagName }).range(a, end.to));
         if (!state.selection.ranges.some((r) => r.from <= end.to && r.to >= a)) ranges.push(Decoration.replace({}).range(a, b), Decoration.replace({}).range(end.from, end.to));
         return;
       }
@@ -363,7 +372,7 @@ const lineStyles = ViewPlugin.fromClass(class {
 // HTML written in the text comes from anyone's file: no scripts or forms, and nothing that could restyle the program
 const HTML = { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true, FORBID_ATTR: ['class', 'id', 'name'],
   FORBID_TAGS: ['style', 'form', 'input', 'button', 'select', 'textarea', 'dialog', 'audio', 'video'] };
-const INLINE_HTML = /^<(a|b|strong|i|em|u|s|del|kbd|sub|sup|mark|small)(?=[\s>])/i;
+const INLINE_HTML = /^<(\/?)(a|b|strong|i|em|u|s|del|kbd|sub|sup|mark|small)(?=[\s>])/i;
 
 let diagramId = 0;
 class Rendered extends WidgetType {
@@ -382,8 +391,10 @@ class Rendered extends WidgetType {
     const fail = (error) => { el.classList.add('cm-render-error'); el.textContent = String(error?.message ?? error); };
     if (html) {
       el.append(DOMPurify.sanitize(this.code, HTML));
-      // a lone </div>, or only things that are not allowed: the source, so that nothing is hidden
-      if (!el.textContent.trim() && !el.querySelector('img, hr')) { el.textContent = this.code; el.classList.add('cm-html-source'); }
+      // a lone </div>, or only things that are not allowed or not visible: the source, so that nothing is hidden
+      const source = () => { el.textContent = this.code; el.classList.add('cm-html-source'); view.requestMeasure(); };
+      if (!el.textContent.trim() && !el.querySelector('img, hr')) source();
+      else if (this.kind === 'html') setTimeout(() => { if (el.isConnected && !el.offsetHeight) source(); });
       el.addEventListener('click', (e) => e.preventDefault());
       el.addEventListener('load', () => view.requestMeasure(), true);
     } else if (this.kind !== 'mermaid') {
@@ -456,6 +467,10 @@ export function visibleText(state, from = 0, to = state.doc.length) {
   (ensureSyntaxTree(state, to, 200) ?? syntaxTree(state)).iterate({ from, to, enter: (node) => {
     const { name } = node;
     if (name === 'Escape') skip(node.from, node.from + 1);
+    else if (name === 'HTMLBlock') {
+      for (const tag of state.sliceDoc(node.from, node.to).matchAll(/<!--[^]*?-->|<[^>]*>/g)) skip(node.from + tag.index, node.from + tag.index + tag[0].length, ' ');
+      return false;
+    }
     else if (UNSEEN.has(name) || name.endsWith('Mark') || (name === 'URL' && /^(Link|Image)$/.test(node.node.parent.name))) {
       // a cell border separates words, the other marks sit inside them
       skip(node.from, node.to, name === 'TableDelimiter' ? ' ' : '');
