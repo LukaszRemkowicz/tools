@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.1 (not released yet)
+
+- Words in narrow table columns stay whole; a table that is too wide scrolls sideways.
+- Table cells are centered vertically, with more space above and below a table.
+- The text column grows with the window, up to 1200 px.
+
+## 0.1.0 (2026-12-30)
+
+The first version.

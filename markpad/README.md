@@ -166,6 +166,6 @@ The Mac installer needs two certificates from Apple, "Developer ID Application" 
 
 The number is in one place, the `version` field in `web/package.json`; all three scripts read it, and the program shows it under "About Markpad". `./build_macos.sh 0.2.0` writes a new number and builds.
 
-- **0.1.0**: the first version.
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 The themes are our own CSS, inspired by the look of Typora's. The Open Sans, Merriweather, Lato and Vollkorn fonts come from @fontsource under the OFL license.
