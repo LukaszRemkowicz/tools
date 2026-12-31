@@ -15,6 +15,9 @@ export const SECTIONS = [
       flag('keepRecent', true, ['Pamiętaj ostatnio otwarte pliki', 'Remember recently opened files']),
       action('clearRecent', ['Wyczyść listę ostatnich plików', 'Clear the list of recent files']),
     ] },
+    { title: ['Zapisywanie', 'Saving'], on: 'desktop', items: [
+      flag('autosave', false, ['Zapisuj automatycznie', 'Save automatically'], { help: ['Chwilę po tym, jak przestaniesz pisać, i przy zamykaniu. Nowy dokument najpierw zapisz sam.', 'A moment after you stop typing, and on closing. Save a new document yourself first.'] }),
+    ] },
     { title: ['Nowe pliki', 'New files'], items: [
       choice('newExtension', 'md', ['Rozszerzenie', 'Extension'], [['md', ['.md', '.md']], ['markdown', ['.markdown', '.markdown']]]),
     ] },

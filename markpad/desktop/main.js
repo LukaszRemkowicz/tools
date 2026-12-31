@@ -93,7 +93,7 @@ function queue(d, task) {
 
 const inPage = (d, script) => d.win.webContents.executeJavaScript(script);
 // a hung page must not hold up the question that follows
-const lock = async (d, on) => { if (d.ready && !d.win.isDestroyed()) await within(inPage(d, `window.shell.lock(${!!on})`), 3000).catch(() => {}); };
+const lock = async (d, on) => { d.locked = !!on; if (d.ready && !d.win.isDestroyed()) await within(inPage(d, `window.shell.lock(${!!on})`), 3000).catch(() => {}); };
 const renderHTML = (d, options) => within(inPage(d, `window.shell.exportHTML(${JSON.stringify(options)})`), 60_000, tooSlow());
 
 /** The text of the page itself: the last keystroke must never be lost. */
@@ -111,6 +111,7 @@ function retitle(d) {
 
 function load(d, keep = false) {
   d.id++;
+  d.locked = false; // a new text unlocks the page
   retitle(d);
   if (d.ready) {
     send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, line: d.line });
@@ -170,7 +171,7 @@ function createWindow() {
       spellcheck: false, backgroundThrottling: !hidden,
     },
   });
-  const d = { win, path: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, line: null, busy: 0, chain: Promise.resolve(), stats: null, search: 0 };
+  const d = { win, path: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, locked: false, line: null, busy: 0, timer: null, refused: null, chain: Promise.resolve(), stats: null, search: 0 };
   docs.add(d);
   lastUsed = d;
 
@@ -192,7 +193,7 @@ function createWindow() {
     e.preventDefault();
     app.quit();
   });
-  win.on('closed', () => { clearTimeout(timer); docs.delete(d); if (lastUsed === d) lastUsed = [...docs].at(-1) ?? null; });
+  win.on('closed', () => { clearTimeout(timer); clearTimeout(d.timer); docs.delete(d); if (lastUsed === d) lastUsed = [...docs].at(-1) ?? null; });
   win.webContents.on('render-process-gone', () => { d.ready = false; if (!win.isDestroyed()) win.loadURL(SHELL); });
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(settings.values.zoom));
   win.webContents.on('context-menu', (_e, params) => {
@@ -216,6 +217,7 @@ async function confirmClose(d) {
   await pull(d);
   // deleted by another program: this window may hold the last copy
   const gone = d.path && d.text && !await fs.promises.access(d.path).then(() => true, () => false);
+  if (settings.values.autosave && dirty(d) && untouchedOnDisk(d)) await save(d);
   if (!dirty(d) && !gone) return true;
   ui.present(d.win);
   const answer = await ui.box(d.win, {
@@ -296,12 +298,33 @@ async function save(d, as = false) {
     Object.assign(d, { path: file, saved: text, disk: data, stamp: stamp(file) });
     if (elsewhere) { remember(file); moved(d); }
     retitle(d);
-    send(d, { type: 'refresh' });
+    if (elsewhere || !now) send(d, { type: 'refresh' }); // the tree changes only with a new file
     return true;
   } catch (error) {
     await showError(d, L('Nie udało się zachować pliku.', 'The file could not be saved.'), error);
     return false;
   }
+}
+
+const untouchedOnDisk = (d) => { try { return !!d.path && !!d.disk && !!readIfThere(d.path)?.equals(d.disk); } catch { return false; } };
+
+/** Saves by itself once the typing stops. A refusal or an error is shown once, not after every word. */
+function autosaveLater(d) {
+  clearTimeout(d.timer);
+  if (!settings.values.autosave) return;
+  d.timer = setTimeout(() => {
+    if (!d.path || !dirty(d)) return;
+    // a question is open, or was answered while other windows are still asked
+    if (d.busy || d.locked) { autosaveLater(d); return; }
+    queue(d, async () => {
+      const disk = d.disk;
+      let now = null;
+      try { now = readIfThere(d.path); } catch { /* unreadable: closing asks */ }
+      // deleted outside: closing asks whether to bring it back
+      if (!now || (d.refused?.disk === disk && d.refused.now.equals(now))) return;
+      if (!await save(d)) d.refused = { disk, now };
+    });
+  }, 1000);
 }
 
 /** Rename… and Move To…: the file itself goes elsewhere. */
@@ -600,6 +623,7 @@ function set(key, value) {
   if (key === 'sidebarHidden' || key === 'sidebarWidth') return;
   if (key === 'zoom') applyZoom();
   if (key === 'keepRecent' && !value) settings.set('recent', []);
+  if (key === 'autosave') docs.forEach(autosaveLater);
   refreshUI();
 }
 
@@ -683,6 +707,7 @@ function listen() {
     if (id !== d.id || typeof text !== 'string') return;
     d.text = text;
     retitle(d);
+    autosaveLater(d);
   });
   on('stats', (d, id, total, selection) => { if (id === d.id && total && typeof total === 'object') d.stats = { total, selection }; });
   on('link', (d, href) => { if (isString(href)) follow(d, href); });

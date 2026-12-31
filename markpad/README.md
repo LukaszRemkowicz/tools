@@ -56,7 +56,7 @@ If Ubuntu stops with a message about the "SUID sandbox helper", give Electron's 
 ## First steps
 
 - Pick a file in the tree on the left, or press ⌘N (Ctrl+N) and write.
-- On a Mac your changes are saved as you go. On Windows and Linux press Ctrl+S; Markpad asks before it closes unsaved text.
+- On a Mac your changes are saved as you go. On Windows and Linux press Ctrl+S, or turn on Settings > Files > "Save automatically"; Markpad asks before it closes unsaved text.
 - For a dark window click the half circle at the top right and choose **Night**.
 - **PL | EN** at the top changes the language. Markpad starts in Polish on a Polish system and in English on any other.
 
@@ -107,7 +107,7 @@ GitHub, Gothic, Newsprint, Pixyll and Whitey are light, Night is dark. Markpad s
 
 ⌘, (Ctrl+,) opens one window. Changes apply at once in all open windows.
 
-- **Files**: what opens on launch, recent files, the extension of new files, what dropping a file or a folder does, the sidebar
+- **Files**: what opens on launch, recent files, automatic saving (Windows and Linux; a Mac always does it), the extension of new files, what dropping a file or a folder does, the sidebar
 - **Editor**: indents, closing brackets and Markdown marks, emoji, what copying takes, focus and typewriter mode
 - **Images**: copy an inserted image next to the document, relative paths
 - **Markdown**: how headings, bullets and numbers are written, extra syntax (formulas in text, `==highlight==`, `H~2~O`, `x^2^`), curly quotes and dashes, code blocks, paragraphs
@@ -123,7 +123,7 @@ Word, OpenDocument, RTF and ePub need [pandoc](https://pandoc.org): `brew instal
 
 ## When another program changes the file
 
-If you have unsaved changes at that moment, Markpad asks which version to keep and writes nothing until you answer. On a Mac the question comes as soon as the two versions collide; on Windows and Linux it comes when you save.
+If you have unsaved changes at that moment, Markpad asks which version to keep and writes nothing until you answer. On a Mac the question comes as soon as the two versions collide; on Windows and Linux it comes when you save, or when automatic saving would.
 
 If the file was deleted, Markpad asks when you close the window whether to save it again.
 
