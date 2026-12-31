@@ -145,10 +145,10 @@ async function pandocTo(kind, text, plain, folder, name, result, scratch, chosen
 const same = (a, b) => (process.platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase());
 
 /** Writes `destination` from the text in the editor. An existing file is replaced only on success. */
-export async function exportDocument({ kind, destination, source, text, renderHTML, home, pandoc }) {
+export async function exportDocument({ kind, destination, source, plain, text, renderHTML, home, pandoc }) {
   const target = realTarget(destination);
   if ((source && same(target, realTarget(source))) || isMarkdown(target) || isMarkdown(destination)) {
-    throw fail(L('Eksport nie może nadpisać dokumentu Markdown.', 'An export cannot replace a Markdown document.'));
+    throw fail(L('Eksport nie może nadpisać otwartego dokumentu ani pliku Markdown.', 'An export cannot replace the open document or a Markdown file.'));
   }
   const folder = source ? path.dirname(source) : home;
   const name = source ? path.parse(source).name : L('Dokument', 'Document');
@@ -157,7 +157,7 @@ export async function exportDocument({ kind, destination, source, text, renderHT
     let data;
     if (PANDOC.includes(kind)) {
       const result = path.join(scratch, 'export.' + kind);
-      await pandocTo(kind, text, !!source && !isMarkdown(source), folder, name, result, scratch, pandoc);
+      await pandocTo(kind, text, plain, folder, name, result, scratch, pandoc);
       data = fs.readFileSync(result);
     } else {
       const fileBase = pathToFileURL(folder + path.sep).href;

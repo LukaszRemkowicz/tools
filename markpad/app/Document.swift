@@ -158,6 +158,13 @@ final class MarkdownDocument: NSDocument {
 
     override func makeWindowControllers() { addWindowController(EditorWindowController()) }
 
+    /// The system sets the type it was asked for after the file's new name.
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        let type = saveOperation == .saveAsOperation ? (isMarkdown(url) ? markdownType : plainType) : typeName
+        super.save(to: url, ofType: type, for: saveOperation, completionHandler: completionHandler)
+    }
+
     override var fileURL: URL? {
         didSet {
             if let fileURL {

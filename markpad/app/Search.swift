@@ -56,7 +56,7 @@ func searchFiles(_ root: URL, _ query: String, hidden: Bool, markdownOnly: Bool 
         let inside = names(in: folder + "/", hidden: hidden)
         var hits = inside.files.compactMap { name -> SearchHit? in
             let url = URL(fileURLWithPath: folder + "/" + name, isDirectory: false)
-            guard markdownOnly ? isMarkdown(url) : isText(url), let match = find(needle, in: name) else { return nil }
+            guard markdownOnly ? isMarkdown(url) : isText(url), let match = find(needle, in: url.lastPathComponent) else { return nil }
             return SearchHit(url: url, match: match)
         }.sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
         let over = count + hits.count > searchLimit
@@ -75,13 +75,22 @@ func searchFiles(_ root: URL, _ query: String, hidden: Bool, markdownOnly: Bool 
     return false
 }
 
+/// Return opens the selected result.
+private final class HitTable: NSTableView {
+    var open: (Int) -> Void = { _ in }
+    override func keyDown(with event: NSEvent) {
+        if ["\r", "\u{3}"].contains(event.charactersIgnoringModifiers) { open(selectedRow) } else { super.keyDown(with: event) }
+    }
+}
+
 /// The "Szukaj" page of the sidebar.
 final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let field = NSSearchField()
     private let scopeLabel = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
-    private let table = NSTableView()
+    private let table = HitTable()
     private var task: Task<Void, Never>?
+    private var asked = ""  // what the results are for
     private var turn = 0  // which search: the main thread cannot ask the task whether it was cancelled
     private(set) var scope: URL?
     private(set) var rows: [SearchHit] = []
@@ -105,6 +114,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
         field.target = self
         field.action = #selector(start)
+        field.delegate = self
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("hit"))
         column.resizingMask = .autoresizingMask
@@ -118,6 +128,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
+        table.open = { [weak self] in self?.open(row: $0) }
         let scroll = NSScrollView(frame: NSRect(x: 8, y: 0, width: width - 8, height: height - 66))
         scroll.documentView = table
         table.sizeLastColumnToFit()  // the column starts 100 points wide; from here on it follows the panel
@@ -129,6 +140,17 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     required init?(coder: NSCoder) { fatalError() }
+    deinit { task?.cancel() }
+
+    /// Down goes to the results, Return opens the first one.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard !rows.isEmpty, field.stringValue == asked else { return false }
+        if command == #selector(NSResponder.insertNewline(_:)) { open(row: 0); return true }
+        guard command == #selector(NSResponder.moveDown(_:)) else { return false }
+        window?.makeFirstResponder(table)
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        return true
+    }
 
     private func nameScope() {
         guard let scope else { return }
@@ -164,6 +186,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         rows = []
         table.reloadData()
         let query = field.stringValue, hidden = Prefs.showHidden, markdownOnly = Prefs.markdownOnly
+        asked = query
         guard let scope, !query.isEmpty else { return status.stringValue = "" }
         status.stringValue = L("Szukam…", "Searching…")
         running = true

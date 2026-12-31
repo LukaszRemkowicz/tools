@@ -26,7 +26,7 @@ export const SECTIONS = [
       choice('newExtension', 'md', ['Rozszerzenie', 'Extension'], [['md', ['.md', '.md']], ['markdown', ['.markdown', '.markdown']]]),
     ] },
     { title: ['Upuszczanie na okno', 'Dropping on the window'], items: [
-      choice('dropMarkdown', 'open', ['Plik Markdown', 'Markdown file'], [['open', ['Otwórz', 'Open']], ['link', ['Wstaw odnośnik', 'Insert a link']]]),
+      choice('dropMarkdown', 'open', ['Dokument', 'Document'], [['open', ['Otwórz', 'Open']], ['link', ['Wstaw odnośnik', 'Insert a link']]]),
       choice('dropFolder', 'open', ['Folder', 'Folder'], [['open', ['Pokaż w drzewku', 'Show in the tree']], ['link', ['Wstaw odnośnik', 'Insert a link']]]),
     ] },
     { title: ['Panel boczny', 'Sidebar'], items: [

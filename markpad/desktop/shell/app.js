@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...children) => {
 };
 const LIVE_LIMIT = 1_000_000; // as in editor.js
 
-let ui = null, docId = 0, docPath = null, plain = false, loaded = 0, tab = 0, sidebarHidden = false;
+let ui = null, docId = 0, docPath = null, plain = false, loaded = 0, tooLong = false, sidebarHidden = false;
 let total = { words: 0, chars: 0, solid: 0, lines: 0 }, selected = null, applied = {};
 const page = () => (frame.contentWindow?.markpad ?? null);
 
@@ -80,7 +80,6 @@ function setSidebar(hide) {
 }
 
 function selectTab(n) {
-  tab = n;
   document.querySelectorAll('#tabs button').forEach((b) => { b.ariaSelected = String(+b.dataset.tab === n); });
   $('tree').hidden = n !== 0;
   $('search').hidden = n !== 1;
@@ -166,6 +165,8 @@ async function roots() {
   top = await api.list(null);
   if (top[0]) await open(top[0]);
   drawTree();
+  // typed before the disks were known
+  if (!$('search').hidden) setScope(searchScope());
   if (docPath) await reveal(docPath);
 }
 
@@ -214,8 +215,8 @@ async function refreshTree() {
   // a disk may have been plugged in or taken out; the ones already there stay as they are
   const found = await api.list(null);
   top = found.map((fresh) => top.find((n) => n.path === fresh.path) ?? fresh);
-  await Promise.all(top.map(refresh));
-  drawTree();
+  // a disk that does not answer must not hold the others
+  await Promise.all(top.map(async (node) => { await refresh(node); drawTree(); }));
 }
 
 async function reveal(file, expand = false) {
@@ -268,7 +269,7 @@ for (const key of ['markdownOnly', 'showHidden']) $(key).addEventListener('chang
 
 // ---- search ----
 
-let scope = '', searchId = 0, searching = false, found = 0, result = null, typing;
+let scope = '', asked = '', searchId = 0, searching = false, found = 0, result = null, typing;
 
 /** Said again in the other language after a switch. */
 function showStatus() {
@@ -298,7 +299,7 @@ function setScope(next) {
 
 function startSearch() {
   clearTimeout(typing);
-  const query = $('query').value;
+  const query = asked = $('query').value;
   searching = !!query;
   found = 0;
   $('hits').replaceChildren();
@@ -309,9 +310,10 @@ function startSearch() {
 
 function addHits(hits) {
   found += hits.length;
-  $('hits').append(...hits.map(({ path: file, match: [from, length] }) => {
+  const first = !$('hits').childElementCount;
+  $('hits').append(...hits.map(({ path: file, match: [from, length] }, n) => {
     const name = file.slice(file.lastIndexOf(ui.sep) + 1), folder = parent(file).slice(scope.length).replace(/^[\\/]+/, '').split(ui.sep).join('/');
-    return el('div', { className: 'row', title: file, onclick: () => api.open(file, false) },
+    return el('button', { className: 'row', title: file, tabIndex: first && !n ? 0 : -1, onclick: () => api.open(file, false) },
       el('span', {}, name.slice(0, from), el('b', { textContent: name.slice(from, from + length) }), name.slice(from + length)),
       el('span', { className: 'small', textContent: folder || base(scope) }));
   }));
@@ -319,9 +321,18 @@ function addHits(hits) {
 
 $('query').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(startSearch, 250); });
 $('query').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
+  const hit = asked === $('query').value && $('hits').firstElementChild;
+  if (e.key === 'ArrowDown' && hit) hit.focus();
+  else if (e.key !== 'Enter') return;
+  else if (hit) hit.click();
+  else startSearch();
   e.preventDefault();
-  startSearch();
+});
+$('hits').addEventListener('keydown', (e) => {
+  const next = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key];
+  if (!next) return;
+  e.preventDefault();
+  (document.activeElement[next] ?? (e.key === 'ArrowUp' ? $('query') : null))?.focus();
 });
 
 // ---- dialogs ----
@@ -379,7 +390,8 @@ api.onMessage((m) => {
     docPath = m.path;
     plain = !!m.plain;
     if (ui) showToggles();
-    $('big').hidden = m.plain || m.text.length <= LIVE_LIMIT;
+    tooLong = m.text.length > LIVE_LIMIT;
+    $('big').hidden = plain || !tooLong;
     if (!m.keep) frame.focus();
     page().load(m.text, m.dir, m.id, m.keep, m.plain);
     loaded = m.id;
@@ -387,6 +399,7 @@ api.onMessage((m) => {
   } else if (m.type === 'moved') {
     docPath = m.path;
     plain = !!m.plain;
+    $('big').hidden = plain || !tooLong;
     showToggles();
     page().setBase(m.dir, m.plain);
     reveal(m.path);

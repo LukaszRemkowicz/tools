@@ -16,7 +16,7 @@ import katex from 'katex';
 import DOMPurify from 'dompurify';
 import { liveBlocks, verticalKeys, sourceKeys } from './live.js';
 import { current, clean } from './options.js';
-import { typing, codeTyping } from './typing.js';
+import { typing, codeTyping, keepIndent } from './typing.js';
 import { drawToolbar } from './toolbar.js';
 import { drawOutline } from './outline.js';
 
@@ -617,7 +617,7 @@ function start() {
   const code = () => [rawLook, EditorView.editorAttributes.of({ class: 'cm-code' }), lineNumbers(), current.wrapCode ? EditorView.lineWrapping : []];
   const modeNow = () => (language ? code() : [plain ? rawLook : sourceMode || big ? raw : live, EditorView.lineWrapping]);
   const syntaxNow = () => (plain ? grammar : markdownSyntax());
-  const typingNow = () => (language ? codeTyping(unit) : plain ? [] : typing());
+  const typingNow = () => (language ? codeTyping(unit) : plain ? keepIndent(unit) : typing());
   /** `file`: the name of a file that is not Markdown, else ''. The text shows at once, its colours once the language is loaded. */
   const setKind = (file, text) => {
     name = file;

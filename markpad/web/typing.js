@@ -145,7 +145,9 @@ const face = (option) => {
 
 const pairs = () => (current.autoPairs ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []);
 /** A file of code: its own indentation, and no Markdown. */
-export const codeTyping = (unit) => [indentUnit.of(unit), EditorState.tabSize.of(4), pairs()];
+/** Text and code keep the indentation they came with. */
+export const keepIndent = (unit) => [indentUnit.of(unit), EditorState.tabSize.of(4)];
+export const codeTyping = (unit) => [keepIndent(unit), pairs()];
 
 export const typing = () => [
   indentUnit.of(' '.repeat(current.indent)),

@@ -102,10 +102,10 @@ Markpad also opens `.txt` and code: Python, JavaScript, TypeScript, JSON, HTML, 
 ## Files and search
 
 - The tree shows `.md` files. Turn off ".md only" to see the others. A click opens text and code; a double click shows any other file in Finder (or your file manager).
-- **Search** finds files by name while you type, ignoring case and Polish accents, in your home folder, or on another disk when something on it is selected in the tree. It shows up to 500 files, the nearest first, and obeys ".md only" and "Hidden". It skips `.git`, `node_modules`, linked folders and the folders of the system and programs (such as `Library` and `AppData`). A Mac may ask once whether Markpad can read the Desktop, Documents and Downloads folders.
+- **Search** finds files by name while you type, ignoring case and Polish accents, in your home folder, or on another disk when something on it is selected in the tree. It shows up to 500 files, the nearest first, and obeys ".md only" and "Hidden". It skips `.git`, `node_modules`, linked folders, `Library` on a Mac, `AppData` and the Windows folder on Windows, and system folders such as `/System` and `/proc`. Down goes from the field to the list, Enter opens a file. A Mac may ask once whether Markpad can read the Desktop, Documents and Downloads folders.
 - To find words in the open document press ⌘F (Ctrl+F).
 - The list button at the top opens the outline beside the text; click a heading to go to it.
-- Drop a `.md` file on the window to open it, a folder to unfold it in the tree, a picture to insert it.
+- Drop a document on the window to open it, a folder to unfold it in the tree, a picture to insert it.
 - The counter at the top shows words. Click it for characters, lines and reading time; select text to count only that.
 - A double click on the top bar fills the screen with the window; another one brings the old size back.
 

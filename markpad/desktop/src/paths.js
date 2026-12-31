@@ -17,6 +17,10 @@ export const isMarkdown = (file) => ['md', 'markdown'].includes(extension(file))
 /** What Markpad opens by itself; anything but Markdown is shown as text or code. */
 export const isText = (file) => isMarkdown(file) || OPTIONS.OTHER.includes(extension(file));
 
+/** What the tree and the search show only with "Hidden": the Recycle Bin is one of these. */
+export const isHidden = (name, platform = process.platform) => name.startsWith('.')
+  || (platform === 'win32' && /^(\$|System Volume Information$|desktop\.ini$)/i.test(name));
+
 /** \\server\share of a network path on Windows, else ''. */
 export const shareOf = (file, p = path) => {
   const m = p.sep === '\\' && /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)/.exec(file);

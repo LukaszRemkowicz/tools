@@ -2,13 +2,17 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isMarkdown, isText } from './paths.js';
+import { readFolder } from './files.js';
+import { isHidden, isMarkdown, isText } from './paths.js';
 
 export const SEARCH_LIMIT = 500;
 
 // what programs and the system keep for themselves
-const SKIPPED = new Set([...['Library', 'AppData'].map((name) => path.join(os.homedir(), name)), process.env.SystemRoot ?? '',
-  '/proc', '/sys', '/dev', '/run', '/snap', '/System', '/Volumes'].map((p) => p.toLowerCase()));
+const key = (p) => (process.platform === 'linux' ? p : p.toLowerCase());
+const SKIPPED = new Set(({
+  win32: [path.join(os.homedir(), 'AppData'), process.env.SystemRoot ?? ''],
+  darwin: [path.join(os.homedir(), 'Library'), '/System', '/Volumes', '/dev'],
+}[process.platform] ?? ['/proc', '/sys', '/dev', '/run', '/snap']).map(key));
 
 // NFD leaves ł alone
 const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/[łŁ]/g, 'l').toLowerCase();
@@ -46,14 +50,15 @@ export async function searchFiles(root, query, { hidden, markdownOnly = true, ca
   for (let next = 0; next < folders.length && !cancelled(); next++) {
     const folder = folders[next], hits = [];
     let items;
-    try { items = await fs.readdir(folder, { withFileTypes: true }); } catch { continue; }
+    try { items = await readFolder(folder); } catch { continue; }
     items.sort((a, b) => byName(a.name, b.name));
     for (const item of items) {
-      if (!hidden && item.name.startsWith('.')) continue;
+      if (!hidden && isHidden(item.name)) continue;
       const file = path.join(folder, item.name);
-      // a symlinked folder is not isDirectory(): never followed
-      if (item.isDirectory()) {
-        if (!['.git', 'node_modules'].includes(item.name) && !SKIPPED.has(file.toLowerCase())) folders.push(file);
+      // a symlinked folder is not isDirectory(): never followed; Windows calls a OneDrive folder a link too, lstat knows better
+      const own = process.platform === 'win32' && item.isSymbolicLink() ? await fs.lstat(file).catch(() => item) : item;
+      if (own.isDirectory()) {
+        if (!['.git', 'node_modules'].includes(item.name) && !SKIPPED.has(key(file))) folders.push(file);
         continue;
       }
       if (!(markdownOnly ? isMarkdown : isText)(file)) continue;

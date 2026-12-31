@@ -199,7 +199,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         sidebar.owner = self
         sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.canCollapse = true
-        sidebarItem.minimumThickness = 225  // the three tabs in Polish
+        sidebarItem.minimumThickness = 225  // the tabs in Polish
         sidebarItem.maximumThickness = 500
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         let divided = ThemedSplitView()
@@ -352,11 +352,13 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         return parts.string!
     }
 
+    private func showBigNote() { bigNote.isHidden = !big || markdown?.isPlain != false }
+
     func load(keepScroll: Bool = false) {
         guard ready, let markdown else { return }
         loadID += 1
         big = markdown.file.text.utf16.count > liveLimit
-        bigNote.isHidden = !big || markdown.isPlain
+        showBigNote()
         js("window.markpad.load(text, dir, id, keep, file)",
            ["text": markdown.file.text, "dir": folderURL, "id": loadID, "keep": keepScroll, "file": otherName])
     }
@@ -407,6 +409,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     func documentMoved() {
+        showBigNote()
         if ready { js("window.markpad.setBase(dir, file)", ["dir": folderURL, "file": otherName]) }
         noteDocument()
     }
@@ -680,6 +683,8 @@ extension EditorWindowController: NSMenuItemValidation {
             item.state = Prefs.flag("outline") ? .on : .off
             return outlineButton.isEnabled
         }
-        return !(big && item.action == #selector(webCmd(_:)) && item.representedObject as? String == "source")
+        guard item.action == #selector(webCmd(_:)), let name = item.representedObject as? String else { return true }
+        if markdown?.isPlain == true { return ["undo", "redo", "find"].contains(name) }  // the rest writes Markdown
+        return !(big && name == "source")
     }
 }

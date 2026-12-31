@@ -19,7 +19,7 @@ button { font: inherit; }
 .row svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.2; }
 .row .twist { width: 10px; flex: none; }
 .row.open svg.twist { transform: rotate(90deg); }
-#hits .row { display: block; height: auto; padding: 3px 8px; }
+#hits .row { display: block; width: calc(100% - 8px); height: auto; padding: 3px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 #hits .row span { display: block; white-space: pre; }
 #search { display: flex; flex-direction: column; }
 #query { margin: 0 10px 5px; padding: 3px 7px; background: var(--bg); color: var(--label); border: 1px solid var(--divider); border-radius: 6px; font: inherit; }

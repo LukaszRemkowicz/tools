@@ -322,6 +322,26 @@ private func repairs(_ folder: URL) async {
     check(shown == "true" && plain.markdown?.fileURL?.lastPathComponent == "notatka.md", "renamed to .md it becomes Markdown: \(shown ?? "-")")
     check(plain.markdown?.fileType == markdownType && plain.markdown?.fileNameExtension(forType: markdownType, saveOperation: .saveAsOperation) == "md",
           "and so does the type the save panel goes by: \(plain.markdown?.fileType ?? "-")")
+    // Save As to the other kind
+    let copied = path("notatka-kopia.txt")
+    if let note = plain.markdown {
+        let failed: Error? = await withCheckedContinuation { done in note.save(to: copied, ofType: markdownType, for: .saveAsOperation) { done.resume(returning: $0) } }
+        await wait(0.5)
+        check(failed == nil && note.fileType == plainType && note.isPlain, "Save As .txt makes it text for the save panel too: \(note.fileType ?? "-")")
+        let bold = NSMenuItem(title: "", action: #selector(EditorWindowController.webCmd(_:)), keyEquivalent: "")
+        bold.representedObject = "bold"
+        let undo = NSMenuItem(title: "", action: #selector(EditorWindowController.webCmd(_:)), keyEquivalent: "")
+        undo.representedObject = "undo"
+        check(!plain.validateMenuItem(bold) && plain.validateMenuItem(undo), "in text the Markdown commands are off, Undo stays")
+    }
+    let site = path("strona.HTML"), html = Data("<p>a</p>\n".utf8)
+    try? html.write(to: site)
+    plain.open(site)
+    _ = await until { plain.markdown?.fileURL?.lastPathComponent == "strona.HTML" }
+    await wait(0.5)
+    var refused = false
+    do { try await plain.export(.html, to: path("strona.html")) } catch { refused = true }
+    check(refused && (try? Data(contentsOf: site)) == html, "a page is never exported onto itself, whatever the case of its extension")
     try? Data([0x89, 0x50, 0x4e, 0x47]).write(to: path("obraz.png"))
     // code: its language by the name, its own indentation, the file's rights kept
     let script = path("skrypt.py")

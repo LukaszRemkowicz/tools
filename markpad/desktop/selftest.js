@@ -49,7 +49,7 @@ function silence(context) {
       await seen.onBox?.(options);
       return answer;
     },
-    saveDialog: async () => seen.saves.shift() ?? null,
+    saveDialog: async (_win, options) => { seen.offered = path.basename(options.defaultPath); return seen.saves.shift() ?? null; },
     openDialog: async () => [],
     external: (url) => seen.external.push(url),
     reveal: (file) => seen.revealed.push(file),
@@ -430,10 +430,12 @@ export async function selftest(context) {
       q.value = 'ZOLTY'; q.dispatchEvent(new Event('input')); })()`);
     const status = await until(async () => { const t = await js(d, "document.getElementById('status').textContent"); return t && t !== 'Szukam…' && t; }, 'search');
     check(status === 'Znalezione pliki: 1' && (await js(d, "document.getElementById('hits').textContent")).normalize() === 'żółty.mdsub', `a file by its name while typing, without Polish letters: ${status}`);
-    await js(d, "void [...document.querySelectorAll('#hits .row')].at(-1).click()");
+    const key = (name) => js(d, `(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true })), document.activeElement.className || document.activeElement.id)`);
+    check(await js(d, "document.activeElement.id") === 'query' && await key('ArrowDown') === 'row' && await key('ArrowUp') === 'query', 'the arrows go between the field and the results');
+    await key('Enter');
     await until(() => d.path?.endsWith('żółty.md'), 'hit opens');
     await loaded(d);
-    check(true, 'a hit opens the file in the same window');
+    check(true, 'Enter opens the file in the same window');
 
     const fit = await js(d, `(() => { const side = document.getElementById('sidebar'), was = side.style.width, tabs = document.getElementById('tabs');
       side.style.width = '180px';
@@ -502,6 +504,16 @@ export async function selftest(context) {
     check(bytes(twinFile).equals(bytes(script)), 'and is saved as it is');
     await closeDocument(twin);
     seen.saves = [];
+    const offered = [];
+    for (const [name, text] of [['sub/Makefile', 'a:\n\tb\n'], ['sub/strona.HTML', '<p>a</p>\n']]) {
+      await openPath(file(name, text), { newWindow: true });
+      const x = [...docs].find((one) => one.path?.endsWith(path.basename(name)));
+      await loaded(x);
+      if (name.endsWith('HTML')) await exportTo('html', x); else await documentCommand('saveAs', x);
+      offered.push(seen.offered);
+      await closeDocument(x);
+    }
+    check(offered.join() === 'Makefile,strona-export.html', `a name without an extension stays, a page is not exported onto itself: ${offered}`);
     set('markdownOnly', true);
     await openPath(wasOpen, { from: d });
     await loaded(d);
@@ -618,7 +630,7 @@ export async function selftest(context) {
     set('zoom', 1);
     step('after export');
     seen.boxes.length = 0;
-    check(await exportTo('html', d, doc) === false && seen.boxes[0]?.detail === 'Eksport nie może nadpisać dokumentu Markdown.', 'export never replaces Markdown');
+    check(await exportTo('html', d, doc) === false && seen.boxes[0]?.detail === 'Eksport nie może nadpisać otwartego dokumentu ani pliku Markdown.', 'export never replaces Markdown');
     await documentCommand('print', d);
     check(seen.external.pop() === 'print', 'print');
 

@@ -852,11 +852,21 @@ private func checkSearchPanel(_ wc: EditorWindowController, folder: URL, out: UR
     // a search that is replaced must not bring its results into the next one
     panel.field.stringValue = "jabłko"
     panel.start()
+    Thread.sleep(forTimeInterval: 0.5)  // its results now wait for the main thread
     panel.field.stringValue = "tego nie ma"
     panel.start()
     _ = await until { !panel.running }
     await wait(1)
     check(panel.rows.isEmpty, "a replaced search leaves no results: \(panel.rows.count)")
+    // names on the disk may be composed, the ones shown are not
+    let odd = tree.appendingPathComponent("żaba łódka ćma.md").path.precomposedStringWithCanonicalMapping
+    close(open(odd, O_CREAT | O_WRONLY, 0o644))
+    panel.field.stringValue = "cma"
+    panel.start()
+    _ = await until { !panel.running }
+    let bold = panel.rows.first.map { ($0.url.lastPathComponent as NSString).substring(with: $0.match).precomposedStringWithCanonicalMapping }
+    check(bold == "ćma", "the match is on the letters shown: \(bold ?? "-")")
+    unlink(odd)
     try? FileManager.default.removeItem(at: many)
     panel.field.stringValue = "igla"
     panel.start()

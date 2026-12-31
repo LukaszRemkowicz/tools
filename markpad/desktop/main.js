@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { decode, encode, atomicWrite, realTarget, within, placeImage } from './src/files.js';
+import { decode, encode, atomicWrite, realTarget, within, readFolder, placeImage } from './src/files.js';
 import { OPTIONS, openSettings, startsInEnglish } from './src/settings.js';
-import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, isText, IMAGES } from './src/paths.js';
+import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isHidden, isMarkdown, isText, IMAGES } from './src/paths.js';
 import { searchFiles, byName } from './src/search.js';
 import { KINDS, findPandoc, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
 import { menuTemplate, themeItems, statsItems, editItems } from './src/menu.js';
@@ -212,13 +212,20 @@ function createWindow() {
 
 // ---- documents ----
 
+const asked = new Map();
+/** Whether `file` is there; null when its disk does not answer in time. A lost network disk is asked once, not again and again. */
+const isThere = (file, ms = 3000) => {
+  if (!asked.has(file)) asked.set(file, fs.promises.access(file).then(() => true, () => false).finally(() => asked.delete(file)));
+  return within(asked.get(file), ms).catch(() => null);
+};
+
 /** The question of closing: true when the window's text may now go. The page stays locked until then. */
 async function confirmClose(d) {
   await lock(d, true);
   await pull(d);
   // deleted by another program: this window may hold the last copy
-  const gone = d.path && d.text && !await fs.promises.access(d.path).then(() => true, () => false);
-  if (settings.values.autosave && dirty(d) && untouchedOnDisk(d)) await save(d, false, true);
+  const there = d.path && await isThere(d.path), gone = there === false && d.text;
+  if (there && settings.values.autosave && dirty(d) && untouchedOnDisk(d)) await save(d, false, true);
   if (!dirty(d) && !gone) return true;
   ui.present(d.win);
   const answer = await ui.box(d.win, {
@@ -244,13 +251,15 @@ function closeDocument(d) {
 /** The chosen file, with `.ext` when none was typed; null when cancelled. */
 async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   const base = d.path ? path.parse(d.path).name : L('Dokument', 'Document');
+  // page.html as HTML: not onto itself
+  const own = label !== 'Markdown' && path.extname(d.path ?? '').toLowerCase() === `.${ext}`;
   let file = await ui.saveDialog(d.win, {
-    title, defaultPath: path.join(folder, `${base}.${ext}`),
+    title, defaultPath: path.join(folder, base + (own ? '-export' : '') + (ext && `.${ext}`)),
     filters: label === 'Markdown' && plain(d) ? [] : [{ name: label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
     properties: ['showOverwriteConfirmation'],
   });
   if (!file) return null;
-  if (!path.extname(file)) {
+  if (ext && !path.extname(file)) {
     file += '.' + ext;
     // the dialog asked about the name without the extension
     if (fs.existsSync(file) && await ui.box(d.win, {
@@ -266,8 +275,8 @@ async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   return file;
 }
 
-/** A document keeps its extension, a new one gets the chosen one. */
-const extensionOf = (d) => path.extname(d.path ?? d.like ?? '').slice(1) || settings.values.newExtension;
+/** A document keeps its extension, also none; a new one gets the chosen one. */
+const extensionOf = (d) => { const file = d.path ?? d.like; return file ? path.extname(file).slice(1) : settings.values.newExtension; };
 
 /** The disk's version replaces what is in the window. */
 function reload(d, data) {
@@ -321,13 +330,14 @@ function autosaveLater(d, delay = 1000) {
   clearTimeout(d.timer);
   if (!settings.values.autosave) return;
   d.timer = setTimeout(() => {
-    if (!d.path || !dirty(d)) return;
+    if (!settings.values.autosave || !d.path || !dirty(d)) return;
     // a question is open, or was answered while other windows are still asked
     if (d.busy || d.locked) { autosaveLater(d); return; }
     queue(d, async () => {
+      // the disk may be gone for a while; a file deleted outside is not brought back, closing asks about it
+      if (!await isThere(d.path)) { autosaveLater(d, 10_000); return; }
       let now;
       try { now = readIfThere(d.path); } catch { autosaveLater(d, 10_000); return; }
-      // deleted outside: closing asks whether to bring it back
       if (!now || refusal(d, now)?.failed === false) return;
       if (!await save(d, false, true) && refusal(d, now)?.failed) autosaveLater(d, 10_000);
     });
@@ -401,7 +411,7 @@ async function exportTo(kind, d, destination) {
       if (!file) return false;
       if (!destination) settings.set('lastExportFolder', path.dirname(file));
       await exportDocument({
-        kind, destination: file, source: d.path, text: d.text, home: os.homedir(), pandoc: settings.values.pandocPath,
+        kind, destination: file, source: d.path, plain: !!plain(d), text: d.text, home: os.homedir(), pandoc: settings.values.pandocPath,
         renderHTML: (options) => renderHTML(d, options),
       });
       if (settings.values.revealExport) ui.reveal(file);
@@ -574,19 +584,12 @@ async function drop(d, paths) {
 
 // ---- the sidebar's folders ----
 
-// Windows: asked again on every return to the window, so a lost network drive that does not answer is asked only once
-const asked = new Map();
-const answers = (drive) => {
-  if (!asked.has(drive)) asked.set(drive, fs.promises.access(drive).then(() => true, () => false).finally(() => asked.delete(drive)));
-  return asked.get(drive);
-};
-
 async function roots() {
   const home = os.homedir();
   const list = [{ path: home, name: path.basename(home) || home }];
   if (process.platform === 'win32') {
     const drives = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `${letter}:\\`);
-    const there = await Promise.all(drives.map((drive) => Promise.race([answers(drive), new Promise((done) => setTimeout(done, 1000, false))])));
+    const there = await Promise.all(drives.map((drive) => isThere(drive, 1000)));
     drives.filter((_, i) => there[i]).forEach((drive) => list.push({ path: drive, name: drive.slice(0, 2) }));
   } else {
     list.push({ path: '/', name: '/' });
@@ -602,10 +605,9 @@ async function roots() {
 
 async function list(folder) {
   let items;
-  try { items = await fs.promises.readdir(folder, { withFileTypes: true }); } catch { return []; }
-  const system = process.platform === 'win32' ? /^(\$|System Volume Information$|desktop\.ini$)/i : null;
+  try { items = await readFolder(folder); } catch { return []; }
   const found = await Promise.all(items
-    .filter((i) => i.name !== '.DS_Store' && (settings.values.showHidden || (!i.name.startsWith('.') && !system?.test(i.name))))
+    .filter((i) => i.name !== '.DS_Store' && (settings.values.showHidden || !isHidden(i.name)))
     .map(async (i) => {
       const file = path.join(folder, i.name);
       let dir = i.isDirectory();

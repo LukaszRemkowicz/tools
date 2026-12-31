@@ -11,9 +11,9 @@ const out = './node_modules/.cache/markpad-test.mjs';
 await build({
   stdin: {
     contents: "export * from './editor.js'; export * from './export.js'; export { EditorState, EditorSelection } from '@codemirror/state';"
-      + "export { insertBracket } from '@codemirror/autocomplete';export { ensureSyntaxTree } from '@codemirror/language';export { undo, history } from '@codemirror/commands';"
+      + "export { insertBracket } from '@codemirror/autocomplete';export { ensureSyntaxTree } from '@codemirror/language';export { undo, history, insertNewlineAndIndent, indentMore } from '@codemirror/commands';"
       + "export { parseCellInline, findCurrentTableRange, parseTable, serializeTable, splitRowCells } from './node_modules/@atomic-editor/editor/dist/table-widget.js';"
-      + "export { liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec } from './live.js';export { current, clean, DEFAULTS, SECTIONS } from './options.js';export { smartSpec, markSpec, emojiSource, typing } from './typing.js';"
+      + "export { liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec } from './live.js';export { current, clean, DEFAULTS, SECTIONS } from './options.js';export { smartSpec, markSpec, emojiSource, typing, keepIndent } from './typing.js';"
       + "export { insertNewlineContinueMarkup } from '@codemirror/lang-markdown';export { CompletionContext } from '@codemirror/autocomplete';",
     resolveDir: process.cwd(),
   },
@@ -21,7 +21,7 @@ await build({
   external: ['mermaid', 'katex'], logLevel: 'error',
 });
 const { indentOf, visibleText, count, ensureSyntaxTree, undo, history, parseTable, serializeTable, splitRowCells, findCurrentTableRange, EditorState, EditorSelection, documentExtensions, formatSpec, headings, outline, linkAt, alerts, exportHTML, insertBracket, parseCellInline,
-  liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec, tagPairs, current, clean, DEFAULTS, SECTIONS, smartSpec, markSpec, emojiSource, typing, markdownSyntax, textRules, insertNewlineContinueMarkup, CompletionContext } = await import(out);
+  liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec, tagPairs, current, clean, DEFAULTS, SECTIONS, smartSpec, markSpec, emojiSource, typing, keepIndent, insertNewlineAndIndent, indentMore, markdownSyntax, textRules, insertNewlineContinueMarkup, CompletionContext } = await import(out);
 
 const state = (doc, anchor = 0, head = anchor) =>
   EditorState.create({ doc, selection: EditorSelection.single(anchor, head), extensions: documentExtensions });
@@ -514,3 +514,13 @@ assert.equal(indentOf('x = foo(\n        1)\ndef f():\n    return\n', 2), '    '
 assert.equal(indentOf('a {\n  b {\n    c\n  }\n}\n', 4), '  ');
 assert.equal(indentOf('if x:\n\ty\n', 4), '\t');
 assert.equal(indentOf('a\n\nb\n', 4), '    ', 'nothing to go by');
+{ // text and code go on with their own indentation
+  const run = (command, unit) => {
+    let state = EditorState.create({ doc: 'a\n' + unit + 'b', selection: { anchor: 2 + unit.length + 1 }, extensions: keepIndent(unit) });
+    command({ get state() { return state; }, dispatch: (t) => { state = t.state; } });
+    return state.doc.toString();
+  };
+  assert.equal(run(insertNewlineAndIndent, '\t'), 'a\n\tb\n\t');
+  assert.equal(run(insertNewlineAndIndent, '    '), 'a\n    b\n    ');
+  assert.equal(run(indentMore, '\t'), 'a\n\t\tb');
+}
