@@ -3,8 +3,11 @@
 ## Unreleased
 
 - Windows and Linux: Settings > Files > "Save automatically" saves a moment after you stop typing and on closing. It is off until you turn it on.
-- **Markdown | Other** at the top: the other side has `.txt` files and code, with colours, line numbers and indentation for the language.
-- The bar at the top has the shade of the sidebar, so the page stands out from the program.
+- `.txt` files and code (Python, JavaScript and more) open for editing, with colours, line numbers and indentation for the language. Turn off **.md only** to see them in the tree and to find them.
+- **Search** finds files by name while you type, in the whole home folder. It no longer looks inside the files; use ⌘F or Ctrl+F in the open one.
+- The outline is beside the text instead of in the sidebar, with the list button at the top.
+- Windows and Linux: a disk plugged in while Markpad runs comes to the tree when you return to the window.
+- The bar at the top has the shade of the sidebar, so the page stands out from the program, and there is more space above the text.
 
 ## 0.1.1 (2026-12-30)
 

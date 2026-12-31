@@ -8,12 +8,12 @@ A Markdown editor for macOS, Windows and Linux. You see the finished document wh
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/night.png" alt="Dark theme: outline, formula, code and diagram"></td>
-    <td width="50%"><img src="docs/search.png" alt="Newsprint theme: search results from all files in a folder"></td>
+    <td width="50%"><img src="docs/night.png" alt="Dark theme: a document with its outline on the right"></td>
+    <td width="50%"><img src="docs/search.png" alt="Newsprint theme: files found by name"></td>
   </tr>
   <tr>
-    <td align="center">Outline, formulas, code and diagrams in the dark theme</td>
-    <td align="center">Search in all files of a folder</td>
+    <td align="center">The outline beside the text, in the dark theme</td>
+    <td align="center">Files found by name while you type</td>
   </tr>
 </table>
 
@@ -71,7 +71,7 @@ If Ubuntu stops with a message about the "SUID sandbox helper", give Electron's 
 
 ## Text and code
 
-**Markdown | Other** at the top says which files the tree and the search show. **Other** means `.txt` and code: Python, JavaScript, TypeScript, JSON, HTML, CSS, YAML, shell scripts and more. A click also goes back to the file you last had open on that side.
+Markpad also opens `.txt` and code: Python, JavaScript, TypeScript, JSON, HTML, CSS, YAML, shell scripts and more. The editor follows the file: a `.md` file is shown formatted, any other as it is written. Turn off **.md only** under the tree to see these files there and to find them.
 
 - Code gets its colours, line numbers and indentation from the file's extension. It is an editor for quick changes: it does not run, check or complete code.
 - A `.txt` file is plain text: `#` and `*` stay as they are.
@@ -91,7 +91,7 @@ If Ubuntu stops with a message about the "SUID sandbox helper", give Electron's 
 | ⌃\`, ⌃⇧\`, ⌃⌘I | Ctrl+\`, Ctrl+Shift+\`, Ctrl+Shift+I | code, strikethrough, image |
 | ⌥⌘T, ⌥⌘C, ⌥⌘B, ⌥⌘Q | Ctrl+Shift+T, C, M, Q | table, code block, formula, quote |
 | ⌥⌘O, ⌥⌘U, ⌥⌘X, ⌥⌘- | Ctrl+Shift+[, ], X, - | numbered, bulleted and task list, horizontal line |
-| ⌘F, ⇧⌘F | Ctrl+F, Ctrl+Shift+F | find and replace, search in the folder |
+| ⌘F, ⇧⌘F | Ctrl+F, Ctrl+Shift+F | find and replace in the text, find a file |
 | ⇧⌘L, ⌃⌘3, ⌃⌘1 | Ctrl+Shift+L, 3, 1 | sidebar, files, outline |
 | ⇧⌘. | Ctrl+Shift+. | show hidden files |
 | ⌘/ | Ctrl+/ | source mode: the raw text |
@@ -101,8 +101,10 @@ If Ubuntu stops with a message about the "SUID sandbox helper", give Electron's 
 
 ## Files and search
 
-- The tree shows `.md` files. Turn off ".md only" to see the others; a double click shows such a file in Finder (or your file manager).
-- **Search** looks through the names and text of the `.md` files (on the other side: text and code) in the folder selected in the tree (after Enter, ignoring case and Polish accents, up to 500 matches). It skips `.git`, `node_modules`, linked folders, packages and files over 5 MB.
+- The tree shows `.md` files. Turn off ".md only" to see the others. A click opens text and code; a double click shows any other file in Finder (or your file manager).
+- **Search** finds files by name while you type, ignoring case and Polish accents, in your home folder, or on another disk when something on it is selected in the tree. It shows up to 500 files, the nearest first, and obeys ".md only" and "Hidden". It skips `.git`, `node_modules`, linked folders and the folders of the system and programs (such as `Library` and `AppData`). A Mac may ask once whether Markpad can read the Desktop, Documents and Downloads folders.
+- To find words in the open document press ⌘F (Ctrl+F).
+- The list button at the top opens the outline beside the text; click a heading to go to it.
 - Drop a `.md` file on the window to open it, a folder to unfold it in the tree, a picture to insert it.
 - The counter at the top shows words. Click it for characters, lines and reading time; select text to count only that.
 - A double click on the top bar fills the screen with the window; another one brings the old size back.
@@ -116,7 +118,7 @@ GitHub, Gothic, Newsprint, Pixyll and Whitey are light, Night is dark. Markpad s
 ⌘, (Ctrl+,) opens one window. Changes apply at once in all open windows.
 
 - **Files**: what opens on launch, recent files, automatic saving (Windows and Linux; a Mac always does it), the extension of new files, what dropping a file or a folder does, the sidebar
-- **Editor**: indents, closing brackets and Markdown marks, emoji, what copying takes, focus and typewriter mode
+- **Editor**: indents, closing brackets and Markdown marks, emoji, what copying takes, focus and typewriter mode, the outline
 - **Images**: copy an inserted image next to the document, relative paths
 - **Markdown**: how headings, bullets and numbers are written, extra syntax (formulas in text, `==highlight==`, `H~2~O`, `x^2^`), curly quotes and dashes, code blocks, paragraphs
 - **Export**: the folder, the theme, the path to pandoc

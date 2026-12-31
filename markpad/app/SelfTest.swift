@@ -69,36 +69,30 @@ private func checkSearch(_ root: URL) {
         try? files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url)
     }
-    let text = Data("\u{FEFF}pierwszy\r\nŻółty liść i żółty kot\r\n".utf8)
-    put("a.md", text)
-    put("sub/żółty.markdown", Data("nic".utf8))
-    put("sub/b.txt", text)
-    put("sub/kod.py", text)
-    put(".ukryte/c.md", text)
-    put("node_modules/d.md", text)
-    put(".git/e.md", text)
-    put("pakiet.app/f.md", text)
-    put("zly.md", Data("zolty".utf8) + Data([0xFF]))
-    put("duzy.md", Data("zolty\n".utf8) + Data(count: 5_000_000))
+    let nothing = Data("nic".utf8)
+    for name in ["Żółty kot.md", "tekst.md", "sub/żółty.markdown", "sub/żółty.txt", "sub/zolty.py", "sub/zolty.png", ".ukryte/zolty.md",
+                 "node_modules/zolty.md", ".git/zolty.md", "pakiet.app/zolty.md", "wersja 1.2/zolty.md"] { put(name, nothing) }
     try? files.createSymbolicLink(at: root.appendingPathComponent("sub/petla"), withDestinationURL: root)
-    try? files.createSymbolicLink(at: root.appendingPathComponent("sub/petla.md"), withDestinationURL: root)
+    try? files.createSymbolicLink(at: root.appendingPathComponent("sub/zolty petla.md"), withDestinationURL: root)
+    try? files.createSymbolicLink(at: root.appendingPathComponent("sub/zolty link.md"), withDestinationURL: root.appendingPathComponent("tekst.md"))
 
-    func run(_ query: String, hidden: Bool = false, other: Bool = false, cancelled: () -> Bool = { false }) -> (hits: [SearchHit], capped: Bool) {
+    func run(_ query: String, hidden: Bool = false, markdownOnly: Bool = true, cancelled: () -> Bool = { false }) -> (hits: [SearchHit], capped: Bool) {
         var hits: [SearchHit] = []
-        let capped = searchFolder(root, query, hidden: hidden, other: other, cancelled: cancelled) { hits += $0 }
+        let capped = searchFiles(root, query, hidden: hidden, markdownOnly: markdownOnly, cancelled: cancelled) { hits += $0 }
         return (hits, capped)
     }
-    func names(_ hits: [SearchHit]) -> [String] { hits.map { "\($0.url.lastPathComponent):\($0.line ?? 0)" } }
+    func names(_ hits: [SearchHit]) -> [String] { hits.map { $0.url.path.dropFirst(root.path.count + 1).precomposedStringWithCanonicalMapping } }
+    let usual = ["Żółty kot.md", "sub/zolty link.md", "sub/żółty.markdown", "wersja 1.2/zolty.md"]
     var found = run("zolty").hits
-    check(names(found) == ["a.md:2", "żółty.markdown:0"], "search folds case and Polish letters: \(names(found))")
-    check(found.first.map { ($0.text as NSString).substring(with: $0.match) } == "Żółty", "match range fits the original line")
-    check(names(run("ŁIŚĆ").hits) == ["a.md:2"], "search is case-insensitive")
+    check(names(found) == usual, "files by name, the nearest first, without case and Polish letters, no packages or linked folders: \(names(found))")
+    check(found.first.map { ($0.url.lastPathComponent as NSString).substring(with: $0.match).precomposedStringWithCanonicalMapping } == "Żółty", "match range fits the name")
+    check(names(run("ŻÓŁTY K").hits) == ["Żółty kot.md"], "search is case-insensitive")
     found = run("zolty", hidden: true).hits
-    check(names(found) == ["a.md:2", "c.md:2", "żółty.markdown:0"], "hidden files only when asked, .git and node_modules never: \(names(found))")
-    found = run("zolty", other: true).hits
-    check(names(found) == ["b.txt:2", "kod.py:2"], "the other side is searched on its own: \(names(found))")
+    check(names(found) == ["Żółty kot.md", ".ukryte/zolty.md"] + usual.dropFirst(), "hidden files only when asked, .git and node_modules never: \(names(found))")
+    found = run("zolty", markdownOnly: false).hits
+    check(Set(names(found)) == Set(usual + ["sub/żółty.txt", "sub/zolty.py"]), "without .md only, text and code are found too: \(names(found))")
     check(run("zolty", cancelled: { true }).hits.isEmpty, "a cancelled search returns nothing")
-    put("wiele.md", Data(String(repeating: "zolty\n", count: 600).utf8))
+    for n in 0..<600 { put("wiele/zolty\(n).md", nothing) }
     let many = run("zolty")
     check(many.hits.count == 500 && many.capped, "search stops at 500: \(many.hits.count)")
 }
@@ -195,7 +189,11 @@ func runUITest(_ file: URL) {
 
         check((try? Data(contentsOf: file)) == original && wc.markdown?.isDocumentEdited == false,
               "viewing, scrolling and theming leave the file untouched")
-        check(wc.sidebar.numberOfRows(in: NSTableView()) >= 4, "outline lists the headings")
+        appDelegate?.set("outline", true)
+        await wait(0.5)
+        let headings = await js(wc, "return document.querySelectorAll('#outline .heading').length") as? Int ?? 0
+        check(headings >= 4 && wc.outlineButton.isOn, "outline lists the headings: \(headings)")
+        appDelegate?.set("outline", false)
         // the copy may sit under a hidden folder, so the tree is checked on a visible system path
         wc.sidebar.reveal(URL(fileURLWithPath: "/Applications/Utilities"))
         @MainActor func selected() -> String? { (wc.sidebar.tree.item(atRow: wc.sidebar.tree.selectedRow) as? Node)?.url.path }
@@ -835,7 +833,7 @@ private func checkRound2(_ wc: EditorWindowController, folder: URL, out: URL) as
 private func checkSearchPanel(_ wc: EditorWindowController, folder: URL, out: URL) async {
     let tree = folder.appendingPathComponent("szukaj")
     try? FileManager.default.createDirectory(at: tree.appendingPathComponent("sub"), withIntermediateDirectories: true)
-    let target = tree.appendingPathComponent("sub/cel.md")
+    let target = tree.appendingPathComponent("sub/igła w stogu.md")
     let content = "# Cel\n\n" + String(repeating: "wiersz\n\n", count: 80) + "## Tu jest igła\n\nkoniec\n"
     try? Data(content.utf8).write(to: target)
     let start = tree.appendingPathComponent("start.md")
@@ -845,34 +843,41 @@ private func checkSearchPanel(_ wc: EditorWindowController, folder: URL, out: UR
     wc.sidebar.tree.deselectAll(nil)
     wc.showSearch(nil)
     let panel = wc.sidebar.search
-    check(panel.scope?.lastPathComponent == "szukaj", "search scope is the folder of the open file: \(panel.scope?.path ?? "-")")
-    check(panel.rows.isEmpty && !panel.running, "nothing is scanned before Enter")
-    // a search that is replaced while it reads a file must not bring its results into the next one
-    let big = tree.appendingPathComponent("duży.md")
-    try? Data((String(repeating: "zwykły wiersz tekstu\n", count: 200_000) + "jabłko\n").utf8).write(to: big)
+    check(panel.scope?.path == NSHomeDirectory() && !wc.sidebar.filters.isHidden, "search goes through the home folder: \(panel.scope?.path ?? "-")")
+    check(panel.rows.isEmpty && !panel.running, "nothing is scanned before a name is typed")
+    panel.setScope(tree)  // never the user's own files
+    let many = tree.appendingPathComponent("jabłka")
+    try? FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+    for n in 0..<300 { try? Data().write(to: many.appendingPathComponent("jabłko \(n).md")) }
+    // a search that is replaced must not bring its results into the next one
     panel.field.stringValue = "jabłko"
     panel.start()
-    await wait(0.05)
-    let reading = panel.running && panel.rows.isEmpty
     panel.field.stringValue = "tego nie ma"
     panel.start()
     _ = await until { !panel.running }
     await wait(1)
-    check(reading && panel.rows.isEmpty, "a replaced search leaves no results: \(reading) \(panel.rows.count)")
-    try? FileManager.default.removeItem(at: big)
+    check(panel.rows.isEmpty, "a replaced search leaves no results: \(panel.rows.count)")
+    try? FileManager.default.removeItem(at: many)
     panel.field.stringValue = "igla"
     panel.start()
-    check(await until { !panel.running } && panel.rows.count == 2, "search results arrive: \(panel.rows.count)")
-    let tall = (0..<panel.rows.count).compactMap { panel.tableView(NSTableView(), viewFor: nil, row: $0) as? NSTextField }
-        .map { $0.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 40, height: 500)).height ?? 99 }
-    check(tall.count == 2 && tall.allSatisfy { $0 < 24 }, "a result is one line, cut at its end and not at a word: \(tall)")
+    check(await until { !panel.running } && panel.rows.count == 1, "search results arrive: \(panel.rows.count)")
+    let tall = (panel.tableView(NSTableView(), viewFor: nil, row: 0) as? NSTextField)?.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 40, height: 500)).height ?? 99
+    check(tall > 24 && tall <= 38, "a result is two lines, the name and the folder, each cut and never wrapped: \(tall)")
     let list = panel.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first
     check((list?.tableColumns[0].width ?? 0) > panel.bounds.width - 30, "results use the whole panel: \(list?.tableColumns[0].width ?? 0) of \(panel.bounds.width)")
-    panel.open(row: 1)
-    _ = await until { wc.markdown?.fileURL?.lastPathComponent == "cel.md" }
-    await wait(1.5)
+    panel.open(row: 0)
+    check(await until { wc.markdown?.fileURL?.lastPathComponent.hasPrefix("ig") == true }, "a result opens")
+    await wait(1)
+
+    // the outline beside the text takes the caret to its heading
+    appDelegate?.set("outline", true)
+    await wait(0.5)
+    _ = await js(wc, "[...document.querySelectorAll('#outline .heading')].at(-1).click()")
+    await wait(1)
     let line = await js(wc, "const v = window.markpad.view, l = v.state.doc.lineAt(v.state.selection.main.head); return l.text + '|' + (v.lineBlockAt(l.from).top - v.scrollDOM.scrollTop < v.scrollDOM.clientHeight) + '|' + (v.scrollDOM.scrollTop > 100)") as? String
-    check(line == "## Tu jest igła|true|true", "a result opens on its line: \(line ?? "-")")
+    check(line == "## Tu jest igła|true|true", "a heading in the outline leads to its line: \(line ?? "-")")
+    save(try? await wc.web.takeSnapshot(configuration: nil), out.appendingPathComponent("web-outline.png"))
+    appDelegate?.set("outline", false)
 
     // focus and typewriter modes change how it looks, never the text
     let app = NSApp.delegate as? AppDelegate

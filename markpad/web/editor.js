@@ -18,6 +18,7 @@ import { liveBlocks, verticalKeys, sourceKeys } from './live.js';
 import { current, clean } from './options.js';
 import { typing, codeTyping } from './typing.js';
 import { drawToolbar } from './toolbar.js';
+import { drawOutline } from './outline.js';
 
 // ---- formatting commands (pure: state -> transaction spec) ----
 
@@ -642,8 +643,9 @@ function start() {
     if (counted !== state.doc) { counted = state.doc; total = count(read(0, state.doc.length)); }
     post({ type: 'stats', total, selection: ranges.length ? count(ranges.map((r) => read(r.from, r.to)).join('\n')) : null, id });
   };
+  const contents = () => drawOutline(plain ? null : current.outline ? outline(view.state) : [], (line) => window.markpad.gotoLine(line));
   const report = () => {
-    post({ type: 'outline', items: plain ? [] : outline(view.state), id });
+    contents();
     stats();
   };
 
@@ -883,6 +885,7 @@ function start() {
       const { classList } = document.documentElement, relaid = changed('textSize', ...SYNTAX);
       classList.toggle('code-nowrap', !current.wrapCode);
       drawToolbar(window.markpad.cmd, plain);
+      if (changed('outline', 'foldOutline', 'english')) contents();
       view.dispatch({ effects: [
         typed.reconfigure(typingNow()),
         ...(relaid ? [sizing.reconfigure(textSize())] : []),

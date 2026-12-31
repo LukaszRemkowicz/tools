@@ -159,6 +159,7 @@ private func repairs(_ folder: URL) async {
     undo.representedObject = "undo"
     redo.representedObject = "redo"
     wc.showSearch(nil)
+    wc.sidebar.search.setScope(folder)  // typing searches: never the user's own files
     let field = wc.sidebar.search.field
     let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 50), styleMask: [.titled], backing: .buffered, defer: false)
     hide(other)
@@ -310,24 +311,17 @@ private func repairs(_ folder: URL) async {
     _ = await until { plain.markdown?.fileURL?.lastPathComponent == "klawisze.md" }
     await wait(1)
     shown = await js(plain, "return String(!!document.querySelector('.cm-live'))") as? String
-    check(shown == "true" && plain.kinds.selectedSegment == 0, "a Markdown file in the same window is live again")
-    plain.choose(other: true)
-    check(await until { plain.markdown?.fileURL?.lastPathComponent == "notatka.txt" }, "the switch goes back to the .txt")
+    check(shown == "true", "a Markdown file in the same window is live again")
+    plain.open(path("notatka.txt"))
+    check(await until { plain.markdown?.fileURL?.lastPathComponent == "notatka.txt" }, ".txt opens in the same window")
     await wait(1)
     let renamed = path("notatka.md")
     try? await plain.markdown?.move(to: renamed)
     await wait(1)
     shown = await js(plain, "return String(!!document.querySelector('.cm-h1'))") as? String
     check(shown == "true" && plain.markdown?.fileURL?.lastPathComponent == "notatka.md", "renamed to .md it becomes Markdown: \(shown ?? "-")")
-    check(plain.kinds.selectedSegment == 0 && !plain.sidebar.other, "and the switch follows")
     check(plain.markdown?.fileType == markdownType && plain.markdown?.fileNameExtension(forType: markdownType, saveOperation: .saveAsOperation) == "md",
           "and so does the type the save panel goes by: \(plain.markdown?.fileType ?? "-")")
-    let spot = plain.kinds.frame, usual = plain.counter.frame
-    check(!plain.counter.isHidden && abs(spot.minX - (usual.minX - spot.maxX)) <= 2, "the switch is in the middle of the empty part: \(spot) before \(usual)")
-    _ = await js(plain, "const v = window.markpad.view; v.dispatch({selection: {anchor: 0, head: v.state.doc.length}})")
-    check(await until { plain.counter.frame.width > usual.width + 5 } && plain.kinds.frame == spot, "a selection does not move it")
-    _ = await js(plain, "window.markpad.view.dispatch({selection: {anchor: 0}})")
-
     try? Data([0x89, 0x50, 0x4e, 0x47]).write(to: path("obraz.png"))
     // code: its language by the name, its own indentation, the file's rights kept
     let script = path("skrypt.py")
@@ -337,7 +331,7 @@ private func repairs(_ folder: URL) async {
     _ = await until { plain.markdown?.fileURL?.lastPathComponent == "skrypt.py" }
     await wait(1.5)
     shown = await js(plain, "return [!!document.querySelector('.tok-keyword'), !!document.querySelector('.cm-lineNumbers'), !!document.querySelector('.cm-live')].join()") as? String
-    check(shown == "true,true,false" && plain.kinds.selectedSegment == 1, "code has colours and line numbers: \(shown ?? "-")")
+    check(shown == "true,true,false", "code has colours and line numbers: \(shown ?? "-")")
     _ = await js(plain, """
         const v = window.markpad.view;
         v.dispatch({changes: {from: v.state.doc.length, insert: 'def g():'}, selection: {anchor: v.state.doc.length + 8}});
@@ -353,7 +347,7 @@ private func repairs(_ folder: URL) async {
     if let copy, let twin = copy.windowControllers.first as? EditorWindowController {
         await wait(2)
         shown = await js(twin, "return [!!document.querySelector('.tok-keyword'), !!document.querySelector('.cm-live')].join()") as? String
-        check(shown == "true,false" && twin.kinds.selectedSegment == 1 && copy.fileURL == nil
+        check(shown == "true,false" && copy.fileURL == nil
               && copy.fileNameExtension(forType: plainType, saveOperation: .saveAsOperation) == "py", "a duplicate of code is code: \(shown ?? "-")")
         copy.updateChangeCount(.changeCleared)
         copy.close()

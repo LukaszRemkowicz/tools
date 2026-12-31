@@ -20,8 +20,8 @@ final class AboutWindowController: NSWindowController {
         let name = label("Markpad", 28, .bold)
         let what = label(L("Edytor plików Markdown. Znaczniki znikają podczas pisania, więc od razu widzisz gotowy dokument: nagłówki, listy, tabele i wzory.",
                            "An editor for Markdown files. The markup disappears as you type, so you see the finished document: headings, lists, tables and formulas."), 14)
-        let does = label(L("Po lewej masz swoje foldery i spis treści, a tekst zapiszesz też jako PDF, HTML albo obraz.",
-                           "Your folders and the outline are on the left, and you can also save the text as PDF, HTML or an image."), 14)
+        let does = label(L("Po lewej masz swoje foldery, obok tekstu możesz mieć spis treści, a całość zapiszesz też jako PDF, HTML albo obraz.",
+                           "Your folders are on the left, the outline can be beside the text, and you can also save it all as PDF, HTML or an image."), 14)
         let text = NSStackView(views: [
             name, line, what, does,
             label(L("Wersja \(version)", "Version \(version)"), 12, .regular, .secondaryLabelColor),

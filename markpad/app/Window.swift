@@ -119,9 +119,6 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     let counter = StripButton(), outlineButton = StripButton(), sidebarButton = StripButton()
     let appearanceButton = StripButton(), plus = StripButton()
     let language = NSSegmentedControl(labels: ["PL", "EN"], trackingMode: .selectOne, target: nil, action: nil)
-    let kinds = NSSegmentedControl(labels: ["Markdown", ""], trackingMode: .selectOne, target: nil, action: nil)
-    /// The file last open on each side of the switch, and the one it was set for.
-    private var last: [Bool: URL] = [:], noted: URL?
     private var total = Counts(), selected: Counts?
     let bigNote = NSTitlebarAccessoryViewController()
     private let bigLabel = NSTextField(labelWithString: "")
@@ -186,13 +183,6 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         language.autoresizingMask = .minXMargin
         strip.addSubview(language)
         strip.isBar = true
-        kinds.controlSize = .small
-        kinds.font = .systemFont(ofSize: 10, weight: .medium)
-        kinds.segmentDistribution = .fillEqually
-        kinds.target = self
-        kinds.action = #selector(switchKind(_:))
-        kinds.frame = NSRect(x: 12, y: 6, width: 130, height: 20)
-        strip.addSubview(kinds)
         counter.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
         counter.imagePosition = .imageTrailing
@@ -270,21 +260,18 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     func updateStrip() {
         guard let sidebarItem else { return }
         sidebarButton.isOn = !sidebarItem.isCollapsed
-        outlineButton.isOn = !sidebarItem.isCollapsed && sidebar.tab == 1
+        // only Markdown has headings
+        outlineButton.isEnabled = markdown?.isPlain != true
+        outlineButton.isOn = outlineButton.isEnabled && Prefs.flag("outline")
     }
 
     /// The counter gives way first in a narrow window; the buttons never move together.
     func arrangeCounter() {
-        counter.title = Prefs.stat.label(total, nil) + " "
-        let usual = ceil(counter.intrinsicContentSize.width) + 8
         counter.title = Prefs.stat.label(total, selected) + " "
         counter.setAccessibilityLabel(counter.title)
-        counter.isHidden = !Prefs.wordCount || strip.bounds.width < 640
+        counter.isHidden = !Prefs.wordCount || strip.bounds.width < 560
         let width = ceil(counter.intrinsicContentSize.width) + 8
         counter.frame = NSRect(x: language.frame.minX - 12 - width, y: 4, width: width, height: 24)
-        // in the middle of the empty part; a selection, which makes the counter longer, does not move it
-        let edge = language.frame.minX - (counter.isHidden ? 0 : 12 + usual), size = kinds.frame.width
-        kinds.frame.origin.x = max(12, min((edge - size) / 2, (counter.isHidden ? edge : counter.frame.minX) - 12 - size).rounded())
     }
 
     @objc private func switchLanguage(_ sender: NSSegmentedControl) {
@@ -293,12 +280,10 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
     func applyLanguage() {
         language.selectedSegment = english ? 1 : 0
-        kinds.setLabel(L("Inne", "Other"), forSegment: 1)
         for (view, name) in [
             (plus, L("Nowy dokument (⌘T)", "New document (⌘T)")), (appearanceButton, L("Wygląd", "Appearance")),
             (sidebarButton, L("Pokaż lub ukryj panel boczny (⇧⌘L)", "Show or hide the sidebar (⇧⌘L)")),
             (outlineButton, L("Spis treści (⌃⌘1)", "Outline (⌃⌘1)")), (language, L("Język", "Language")),
-            (kinds, L("Pliki Markdown albo inne: tekst i kod", "Markdown files, or others: text and code")),
         ] as [(NSControl, String)] {
             view.toolTip = name
             view.setAccessibilityLabel(name)
@@ -337,7 +322,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     @objc func toggleOutline(_ sender: Any?) {
-        !sidebarItem.isCollapsed && sidebar.tab == 1 ? showFiles(sender) : showOutline(sender)
+        appDelegate?.set("outline", !Prefs.flag("outline"))
     }
 
     // MARK: web side
@@ -382,6 +367,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     func applyOptions() {
+        updateStrip()
         guard ready else { return }
         js("window.markpad.setOptions(o)", ["o": Prefs.options.merging(["english": english]) { $1 }])
     }
@@ -425,34 +411,9 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         noteDocument()
     }
 
-    private func showKind(other: Bool) {
-        kinds.selectedSegment = other ? 1 : 0
-        sidebar.other = other
-    }
-
-    /// The switch goes back to the document's own side.
-    private func followDocument() {
-        showKind(other: markdown?.isPlain == true)
-        if let url = markdown?.fileURL { sidebar.reveal(url) }
-    }
-
-    @objc private func switchKind(_ sender: NSSegmentedControl) { choose(other: sender.selectedSegment == 1) }
-
-    /// Shows the other files and goes back to the one last open among them.
-    func choose(other: Bool) {
-        showKind(other: other)
-        if other == (markdown?.isPlain == true) { return followDocument() }
-        if let url = last[other], FileManager.default.fileExists(atPath: url.path) { return open(url) }
-        if sidebarItem.isCollapsed { showFiles(nil) }
-    }
-
     private func noteDocument() {
-        let url = markdown?.fileURL
-        // a save sets the same address again: the side the user has just chosen stays
-        if url == nil || url != noted { showKind(other: markdown?.isPlain == true) }
-        noted = url
-        guard let url else { return }
-        last[markdown?.isPlain == true] = url
+        updateStrip()
+        guard let url = markdown?.fileURL else { return }
         Prefs.lastDocument = url.path
         sidebar.reveal(url)
     }
@@ -506,8 +467,6 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
             guard let text = body["text"] as? String, let markdown else { return }
             markdown.file.text = text
             markdown.updateChangeCount(.changeDone)
-        case "outline":
-            sidebar.setOutline(body["items"] as? [[String: Any]] ?? [])
         case "stats":
             total = Counts(body["total"]) ?? Counts()
             selected = Counts(body["selection"])
@@ -601,24 +560,15 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         synchronizeWindowTitleWithDocumentName()
     }
 
-    private func goto(_ line: Int?) {
-        guard let line else { return }
-        window?.makeFirstResponder(web)
-        js("window.markpad.gotoLine(n)", ["n": line])
-    }
-
-    /// `line` is jumped to once the document is in the editor.
-    func open(_ url: URL, line: Int? = nil) {
+    func open(_ url: URL) {
         if let other = NSDocumentController.shared.document(for: url) {
-            if other !== markdown { other.showWindows(); followDocument() }
-            (other.windowControllers.first as? EditorWindowController)?.goto(line)
+            if other !== markdown { other.showWindows() }
             return
         }
         let next: MarkdownDocument
         do {
             next = try MarkdownDocument(contentsOf: url, ofType: isMarkdown(url) ? markdownType : plainType)
         } catch {
-            followDocument()
             presentError(error)
             return
         }
@@ -627,16 +577,12 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
             // the question may have taken long: another window may hold the file now
             if left, let other = NSDocumentController.shared.document(for: url), other !== self.markdown {
                 self.unlock()
-                self.followDocument()
                 other.showWindows()
-                (other.windowControllers.first as? EditorWindowController)?.goto(line)
             } else if left {
                 self.show(next)
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
-                // queued behind the load that `show` started
-                self.goto(line)
-            } else {
-                self.followDocument()
+            } else if let current = self.markdown?.fileURL {
+                self.sidebar.reveal(current)
             }
         }
     }
@@ -718,8 +664,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
     @objc func toggleFileSidebar(_ sender: Any?) { sidebarItem.animator().isCollapsed.toggle() }
     @objc func showFiles(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 0); updateStrip() }
-    @objc func showOutline(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 1); updateStrip() }
-    @objc func showSearch(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 2) }
+    @objc func showSearch(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 1) }
     @objc func zoomIn(_ sender: Any?) { setZoom(web.pageZoom * 1.1) }
     @objc func zoomOut(_ sender: Any?) { setZoom(web.pageZoom / 1.1) }
     @objc func zoomReset(_ sender: Any?) { setZoom(1) }
@@ -731,6 +676,10 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
 extension EditorWindowController: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        !(big && item.action == #selector(webCmd(_:)) && item.representedObject as? String == "source")
+        if item.action == #selector(toggleOutline(_:)) {
+            item.state = Prefs.flag("outline") ? .on : .off
+            return outlineButton.isEnabled
+        }
+        return !(big && item.action == #selector(webCmd(_:)) && item.representedObject as? String == "source")
     }
 }

@@ -2,9 +2,7 @@ import AppKit
 
 struct SearchHit {
     let url: URL
-    var line: Int?  // nil: the file name matched
-    var text = ""
-    var match = NSRange()
+    let match: NSRange  // in the file's name
 }
 
 let searchLimit = 500
@@ -19,54 +17,60 @@ private func find(_ needle: String, in text: String) -> NSRange? {
     return found.location == NSNotFound ? nil : found
 }
 
-/// Markdown files, or `other` text and code, under `root`, one `emit` per file with hits. Returns true when the limit cut it short.
-func searchFolder(_ root: URL, _ query: String, hidden: Bool, other: Bool = false, cancelled: () -> Bool,
-                  emit: ([SearchHit]) -> Void) -> Bool {
-    let needle = unbar(query)
-    var count = 0
-    var folders = [root]
-    let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
-    while let folder = folders.popLast(), !needle.isEmpty, !cancelled() {
-        let items = ((try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: keys, options: hidden ? [] : .skipsHiddenFiles)) ?? [])
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        var subfolders: [URL] = []
-        for item in items {
-            if cancelled() { return false }
-            let values = try? item.resourceValues(forKeys: Set(keys))
-            if values?.isDirectory == true {
-                if values?.isPackage != true && ![".git", "node_modules"].contains(item.lastPathComponent) {
-                    subfolders.append(item)
-                }
-                continue
-            }
-            // a symlinked folder is not .isDirectory, and never has an .md name that reads as a file
-            guard other ? isOther(item) : isMarkdown(item) else { continue }
-            var hits: [SearchHit] = []
-            let name = item.lastPathComponent
-            if let match = find(needle, in: name) { hits.append(SearchHit(url: item, line: nil, text: name, match: match)) }
-            let target = item.resolvingSymlinksInPath()
-            if let size = try? target.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-               size.isRegularFile == true, (size.fileSize ?? .max) <= 5_000_000,
-               let data = try? Data(contentsOf: target), let text = String(validating: data, as: UTF8.self) {
-                var number = 0
-                for var line in text.components(separatedBy: "\n") {
-                    number += 1
-                    if line.hasSuffix("\r") { line.removeLast() }
-                    if number == 1, line.hasPrefix("\u{FEFF}") { line.removeFirst() }
-                    if let match = find(needle, in: line) {
-                        hits.append(SearchHit(url: item, line: number, text: line, match: match))
-                    }
-                    if count + hits.count > searchLimit { break }
-                }
-            }
-            let over = count + hits.count > searchLimit
-            if over { hits.removeLast(count + hits.count - searchLimit) }
-            count += hits.count
-            if !hits.isEmpty { emit(hits) }
-            if over { return true }
+/// What programs keep for themselves, and disks that are in the tree on their own.
+private let skipped: Set<String> = [NSHomeDirectory() + "/Library", "/System", "/Volumes", "/dev", "/private"]
+
+/// Names in a folder. Foundation asks the system about every file, which takes 15 seconds in a home folder instead of one.
+private func names(in folder: String, hidden: Bool) -> (files: [String], folders: [String]) {
+    guard let stream = opendir(folder) else { return ([], []) }
+    defer { closedir(stream) }
+    var files: [String] = [], folders: [String] = []
+    while let entry = readdir(stream) {
+        let name = withUnsafePointer(to: &entry.pointee.d_name) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
         }
-        folders += subfolders.reversed()
+        if name == "." || name == ".." || !hidden && name.hasPrefix(".") { continue }
+        var isFolder = entry.pointee.d_type == DT_DIR, isFile = entry.pointee.d_type == DT_REG
+        if !isFolder && !isFile {
+            // a link counts when it leads to a file, a linked folder is not followed; some network disks do not tell the type
+            var info = stat()
+            guard stat(folder + "/" + name, &info) == 0 else { continue }
+            isFile = info.st_mode & S_IFMT == S_IFREG
+            isFolder = entry.pointee.d_type == DT_UNKNOWN && info.st_mode & S_IFMT == S_IFDIR
+        }
+        if isFolder { folders.append(name) } else if isFile { files.append(name) }
+    }
+    return (files, folders)
+}
+
+/// Files by name: Markdown, and text and code unless `markdownOnly`, the nearest to `root` first.
+/// One `emit` per folder with hits. Returns true when the limit cut it short.
+func searchFiles(_ root: URL, _ query: String, hidden: Bool, markdownOnly: Bool = true, cancelled: () -> Bool,
+                 emit: ([SearchHit]) -> Void) -> Bool {
+    let needle = unbar(query)
+    var count = 0, next = 0
+    var folders = [root.path]
+    while next < folders.count, !needle.isEmpty, !cancelled() {
+        let folder = folders[next] == "/" ? "" : folders[next]
+        next += 1
+        let inside = names(in: folder + "/", hidden: hidden)
+        var hits = inside.files.compactMap { name -> SearchHit? in
+            let url = URL(fileURLWithPath: folder + "/" + name, isDirectory: false)
+            guard markdownOnly ? isMarkdown(url) : isText(url), let match = find(needle, in: name) else { return nil }
+            return SearchHit(url: url, match: match)
+        }.sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
+        let over = count + hits.count > searchLimit
+        if over { hits.removeLast(count + hits.count - searchLimit) }
+        count += hits.count
+        if !hits.isEmpty { emit(hits) }
+        if over { return true }
+        for name in inside.folders.sorted() where ![".git", "node_modules"].contains(name) {
+            let path = folder + "/" + name
+            if skipped.contains(path) { continue }
+            // only a name with an extension can be a program or another package
+            if name.contains("."), (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { continue }
+            folders.append(path)
+        }
     }
     return false
 }
@@ -80,12 +84,9 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private var task: Task<Void, Never>?
     private var turn = 0  // which search: the main thread cannot ask the task whether it was cancelled
     private(set) var scope: URL?
-    /// File headers (nil) followed by their hits.
-    private(set) var rows: [(url: URL, hit: SearchHit?)] = []
+    private(set) var rows: [SearchHit] = []
     private(set) var running = false
-    var choose: (URL, Int?) -> Void = { _, _ in }
-    /// The side of the switch; results of the other side go.
-    var other = false { didSet { if other != oldValue, scope != nil { start() } } }
+    var choose: (URL) -> Void = { _ in }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -102,8 +103,6 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             label.textColor = .secondaryLabelColor
             label.lineBreakMode = .byTruncatingMiddle
         }
-        field.sendsWholeSearchString = true
-        field.sendsSearchStringImmediately = false
         field.target = self
         field.action = #selector(start)
 
@@ -114,12 +113,12 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         table.headerView = nil
         table.style = .plain
         table.backgroundColor = .clear
-        table.rowHeight = 20
+        table.rowHeight = 38
         table.dataSource = self
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: height - 66))
+        let scroll = NSScrollView(frame: NSRect(x: 8, y: 0, width: width - 8, height: height - 66))
         scroll.documentView = table
         table.sizeLastColumnToFit()  // the column starts 100 points wide; from here on it follows the panel
         scroll.drawsBackground = false
@@ -132,13 +131,14 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     required init?(coder: NSCoder) { fatalError() }
 
     private func nameScope() {
-        guard let name = scope?.lastPathComponent else { return }
-        scopeLabel.stringValue = L("W folderze: \(name)", "In folder: \(name)")
+        guard let scope else { return }
+        let name = scope.path == "/" ? "Macintosh HD" : scope.lastPathComponent
+        scopeLabel.stringValue = scope.path == NSHomeDirectory() ? L("W folderze domowym", "In your home folder") : L("Na dysku: \(name)", "On the disk: \(name)")
     }
 
     func applyLanguage() {
-        field.setAccessibilityLabel(L("Szukaj", "Search"))
-        field.placeholderString = L("Szukaj i naciśnij Enter", "Search, then press Enter")
+        field.setAccessibilityLabel(L("Znajdź plik", "Find a file"))
+        field.placeholderString = L("Nazwa pliku", "File name")
         nameScope()
         if !running { status.stringValue = "" }
     }
@@ -148,11 +148,7 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         let same = url.standardizedFileURL == scope?.standardizedFileURL
         scope = url
         nameScope()
-        guard !same else { return }
-        cancel()
-        rows = []
-        status.stringValue = ""
-        table.reloadData()
+        if !same { start() }
     }
 
     func cancel() {
@@ -162,17 +158,18 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         running = false
     }
 
+    /// Runs by itself after a pause in typing: that is how a search field sends its action.
     @objc func start() {
         cancel()
         rows = []
         table.reloadData()
-        let query = field.stringValue, hidden = Prefs.showHidden, other = other
+        let query = field.stringValue, hidden = Prefs.showHidden, markdownOnly = Prefs.markdownOnly
         guard let scope, !query.isEmpty else { return status.stringValue = "" }
         status.stringValue = L("Szukam…", "Searching…")
         running = true
         let mine = turn
         task = Task.detached { [weak self] in
-            let capped = searchFolder(scope, query, hidden: hidden, other: other, cancelled: { Task.isCancelled }) { hits in
+            let capped = searchFiles(scope, query, hidden: hidden, markdownOnly: markdownOnly, cancelled: { Task.isCancelled }) { hits in
                 DispatchQueue.main.sync {
                     guard let self, self.turn == mine else { return }
                     self.append(hits)
@@ -181,45 +178,38 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             await MainActor.run { [weak self] in
                 guard let self, self.turn == mine else { return }
                 self.running = false
-                let count = self.rows.filter { $0.hit != nil }.count
-                self.status.stringValue = capped ? L("Pierwsze \(searchLimit) dopasowań, zawęź wyszukiwanie", "First \(searchLimit) matches, narrow your search")
-                    : count == 0 ? L("Brak wyników", "No results") : L("Dopasowania: \(count)", "Matches: \(count)")
+                let count = self.rows.count
+                self.status.stringValue = capped ? L("Pierwsze \(searchLimit) plików, wpisz więcej liter", "First \(searchLimit) files, type more letters")
+                    : count == 0 ? L("Brak wyników", "No results") : L("Znalezione pliki: \(count)", "Files found: \(count)")
             }
         }
     }
 
     private func append(_ hits: [SearchHit]) {
         let start = rows.count
-        rows.append((hits[0].url, nil))
-        rows += hits.filter { $0.line != nil }.map { ($0.url, Optional($0)) }
+        rows += hits
         table.insertRows(at: IndexSet(start..<rows.count), withAnimation: [])
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let (url, hit) = rows[row]
-        let text: NSMutableAttributedString
-        let plain: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]
-        if let hit, let line = hit.line {
-            // keep the match in sight on long lines
-            let source = hit.text as NSString
-            let from = source.rangeOfComposedCharacterSequence(at: max(0, hit.match.location - 24)).location
-            let prefix = "\(line)  " + (from > 0 ? "…" : "")
-            text = NSMutableAttributedString(string: prefix + source.substring(from: from), attributes: plain)
-            let match = NSRange(location: hit.match.location - from + (prefix as NSString).length, length: hit.match.length)
-            text.addAttributes([.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor], range: match)
-        } else {
-            let base = (scope?.standardizedFileURL.pathComponents.count ?? 0)
-            let name = url.standardizedFileURL.pathComponents.dropFirst(base).joined(separator: "/")
-            text = NSMutableAttributedString(string: name, attributes: [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
+        let hit = rows[row], name = hit.url.lastPathComponent
+        // each line is cut on its own: a long name in the middle, a path at its start
+        func style(_ cut: NSLineBreakMode) -> NSParagraphStyle {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = cut
+            return style
         }
-        // in the text itself: the label's own setting does not reach it, and words would wrap out of sight
-        let oneLine = NSMutableParagraphStyle()
-        oneLine.lineBreakMode = hit == nil ? .byTruncatingHead : .byTruncatingTail  // a path keeps its file name
-        text.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: text.length))
+        let text = NSMutableAttributedString(string: name + "\n", attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor, .paragraphStyle: style(.byTruncatingMiddle)])
+        text.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 13), range: hit.match)
+        let base = scope?.pathComponents ?? []
+        let folder = hit.url.deletingLastPathComponent().pathComponents.dropFirst(base.count).joined(separator: "/")
+        text.append(NSAttributedString(string: folder.isEmpty ? base.last ?? "" : folder, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style(.byTruncatingHead)]))
         let label = NSTextField(labelWithAttributedString: text)
-        label.toolTip = hit?.text ?? url.path
+        label.toolTip = hit.url.path
         return label
     }
 
@@ -227,6 +217,6 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     func open(row: Int) {
         guard rows.indices.contains(row) else { return }
-        choose(rows[row].url, rows[row].hit?.line)
+        choose(rows[row].url)
     }
 }

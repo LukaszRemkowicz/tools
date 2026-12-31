@@ -10,7 +10,6 @@ contextBridge.exposeInMainWorld('api', {
   stats: send('stats'),
   link: send('link'),
   open: send('open'),
-  back: invoke('back'),
   drop: invoke('drop'),
   list: invoke('list'),
   search: send('search'),

@@ -318,20 +318,15 @@ private func options(_ folder: URL) async {
     node.filter()
     check(!onlyMarkdown && node.shown.contains { $0.name == "pic.png" }, "the tree shows other files when asked")
     await useSetting("markdownOnly", true)
-    wc.showOutline(nil)
+    await useSetting("outline", true)
     await useSetting("foldOutline", true)
     await wait(0.3)
-    func tables(_ view: NSView) -> [NSTableView] { view.subviews.flatMap { ($0 as? NSTableView).map { [$0] } ?? tables($0) } }
-    func arrows(_ view: NSView) -> [NSButton] { view.subviews.flatMap { (($0 as? NSButton).map { [$0] } ?? []) + arrows($0) } }
-    if let outline = tables(wc.sidebar.view).first(where: { !($0 is NSOutlineView) && !$0.isHiddenOrHasHiddenAncestor }) {
-        outline.layoutSubtreeIfNeeded()
-        check(outline.numberOfRows == 3, "outline: \(outline.numberOfRows)")
-        let top = outline.view(atColumn: 0, row: 0, makeIfNecessary: true)
-        top.flatMap { arrows($0).first }?.performClick(nil)
-        check(outline.numberOfRows == 1, "a heading folds what is under it: \(outline.numberOfRows)")
-        outline.view(atColumn: 0, row: 0, makeIfNecessary: true).flatMap { arrows($0).first }?.performClick(nil)
-        check(outline.numberOfRows == 3, "and unfolds it: \(outline.numberOfRows)")
-    } else { check(false, "outline table") }
+    func headings() async -> Int { await js(wc, "return document.querySelectorAll('#outline .heading').length") as? Int ?? -1 }
+    func fold() async { _ = await js(wc, "document.querySelector('#outline .fold').click()") }
+    var counts = [await headings()]
+    for _ in 0..<2 { await fold(); counts.append(await headings()) }
+    check(counts == [3, 1, 3], "a heading of the outline folds what is under it: \(counts)")
+    await useSetting("outline", false)
     await useSetting("wheelZoom", true)
     _ = await js(wc, "window.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, metaKey: true, cancelable: true }))")
     check(await until { abs(wc.web.pageZoom - 1.1) < 0.01 }, "the wheel zooms: \(wc.web.pageZoom)")

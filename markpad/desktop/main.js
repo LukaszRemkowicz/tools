@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode, encode, atomicWrite, realTarget, within, placeImage } from './src/files.js';
 import { OPTIONS, openSettings, startsInEnglish } from './src/settings.js';
 import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, isText, IMAGES } from './src/paths.js';
-import { searchFolder, byName } from './src/search.js';
+import { searchFiles, byName } from './src/search.js';
 import { KINDS, findPandoc, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
 import { menuTemplate, themeItems, statsItems, editItems } from './src/menu.js';
 import { L, setEnglish } from './shell/i18n.js';
@@ -116,8 +116,7 @@ function load(d, keep = false) {
   d.locked = false; // a new text unlocks the page
   retitle(d);
   if (d.ready) {
-    send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, line: d.line, plain: plain(d) });
-    d.line = null;
+    send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, plain: plain(d) });
   }
 }
 
@@ -173,7 +172,7 @@ function createWindow() {
       spellcheck: false, backgroundThrottling: !hidden,
     },
   });
-  const d = { win, path: null, like: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, locked: false, line: null, busy: 0, timer: null, refused: null, chain: Promise.resolve(), stats: null, search: 0 };
+  const d = { win, path: null, like: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, locked: false, busy: 0, timer: null, refused: null, chain: Promise.resolve(), stats: null, search: 0 };
   docs.add(d);
   lastUsed = d;
 
@@ -247,7 +246,7 @@ async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   const base = d.path ? path.parse(d.path).name : L('Dokument', 'Document');
   let file = await ui.saveDialog(d.win, {
     title, defaultPath: path.join(folder, `${base}.${ext}`),
-    filters: [{ name: label === 'Markdown' && plain(d) ? ext : label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
+    filters: label === 'Markdown' && plain(d) ? [] : [{ name: label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
     properties: ['showOverwriteConfirmation'],
   });
   if (!file) return null;
@@ -416,20 +415,17 @@ async function exportTo(kind, d, destination) {
 }
 
 /** Into `from`'s window after its question, or into a new window (an empty one is reused). */
-async function openPath(file, { from = null, line = null, newWindow = false } = {}) {
+async function openPath(file, { from = null, newWindow = false } = {}) {
   file = path.resolve(file);
   trust(file);
   const already = () => {
     const other = holding(file);
-    if (other) {
-      ui.present(other.win);
-      if (line) send(other, { type: 'goto', line });
-    }
+    if (other) ui.present(other.win);
     return other;
   };
   const open = already();
   if (open) {
-    if (from) moved(from); // its switch and tree go back to its own file
+    if (from) moved(from); // the tree goes back to its own file
     return open;
   }
   let data, content;
@@ -450,14 +446,13 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
   if (!await read()) return null;
   if (newWindow || !from) {
     const d = [from, lastUsed, ...docs].find((x) => x && untouched(x)) ?? createWindow();
-    d.line = line;
     place(d, file, data, content);
     if (d.ready) ui.present(d.win);
     return d;
   }
   return queue(from, async () => {
     if (!await confirmClose(from)) {
-      moved(from); // the switch and the tree go back to the open file
+      moved(from); // the tree goes back to the open file
       return null;
     }
     // the question may have taken long: someone else may hold the file now, and it may have changed
@@ -467,7 +462,6 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
       moved(from);
       return other ?? null;
     }
-    from.line = line;
     place(from, file, data, content);
     return from;
   });
@@ -524,9 +518,9 @@ async function trash(d, target) {
   return true;
 }
 
-async function create(d, kind, folder, name, other = false) {
+async function create(d, kind, folder, name) {
   if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) return ui.beep();
-  if (kind === 'file' && !isText(name)) name += `.${other ? 'txt' : settings.values.newExtension}`;
+  if (kind === 'file' && !isText(name)) name += `.${settings.values.newExtension}`;
   if (badName(name)) {
     return showError(d, L(`Nazwa „${name}” nie może być użyta w Windows.`, `“${name}” cannot be used as a name on Windows.`));
   }
@@ -580,15 +574,19 @@ async function drop(d, paths) {
 
 // ---- the sidebar's folders ----
 
+// Windows: asked again on every return to the window, so a lost network drive that does not answer is asked only once
+const asked = new Map();
+const answers = (drive) => {
+  if (!asked.has(drive)) asked.set(drive, fs.promises.access(drive).then(() => true, () => false).finally(() => asked.delete(drive)));
+  return asked.get(drive);
+};
+
 async function roots() {
   const home = os.homedir();
   const list = [{ path: home, name: path.basename(home) || home }];
   if (process.platform === 'win32') {
     const drives = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `${letter}:\\`);
-    // a lost network drive may not answer: not waited for
-    const there = await Promise.all(drives.map((drive) => Promise.race([
-      fs.promises.access(drive).then(() => true, () => false), new Promise((done) => setTimeout(done, 1000, false)),
-    ])));
+    const there = await Promise.all(drives.map((drive) => Promise.race([answers(drive), new Promise((done) => setTimeout(done, 1000, false))])));
     drives.filter((_, i) => there[i]).forEach((drive) => list.push({ path: drive, name: drive.slice(0, 2) }));
   } else {
     list.push({ path: '/', name: '/' });
@@ -688,8 +686,8 @@ const actions = {
   about: (win) => ui.box(current(win)?.win, {
     type: 'info', title: L('O programie Markpad', 'About Markpad'), message: 'Markpad', icon: appIcon(),
     detail: L(
-      `Edytor plików Markdown. Znaczniki znikają podczas pisania, więc od razu widzisz gotowy dokument: nagłówki, listy, tabele i wzory.\n\nPo lewej masz swoje foldery i spis treści, a tekst zapiszesz też jako PDF, HTML albo obraz.\n\nWersja ${version}\nProgramista: Lukasz Remkowicz`,
-      `An editor for Markdown files. The markup disappears as you type, so you see the finished document: headings, lists, tables and formulas.\n\nYour folders and the outline are on the left, and you can also save the text as PDF, HTML or an image.\n\nVersion ${version}\nDeveloper: Lukasz Remkowicz`),
+      `Edytor plików Markdown. Znaczniki znikają podczas pisania, więc od razu widzisz gotowy dokument: nagłówki, listy, tabele i wzory.\n\nPo lewej masz swoje foldery, obok tekstu możesz mieć spis treści, a całość zapiszesz też jako PDF, HTML albo obraz.\n\nWersja ${version}\nProgramista: Lukasz Remkowicz`,
+      `An editor for Markdown files. The markup disappears as you type, so you see the finished document: headings, lists, tables and formulas.\n\nYour folders are on the left, the outline can be beside the text, and you can also save it all as PDF, HTML or an image.\n\nVersion ${version}\nDeveloper: Lukasz Remkowicz`),
     buttons: ['OK'],
   }),
 };
@@ -722,16 +720,10 @@ function listen() {
   });
   on('stats', (d, id, total, selection) => { if (id === d.id && total && typeof total === 'object') d.stats = { total, selection }; });
   on('link', (d, href) => { if (isString(href)) follow(d, href); });
-  on('open', (d, file, line, newWindow) => {
-    if (!isPath(file) || !(line === null || Number.isInteger(line))) return;
-    if (isText(file)) openPath(file, { from: newWindow === true ? null : d, line, newWindow: newWindow === true });
+  on('open', (d, file, newWindow) => {
+    if (!isPath(file)) return;
+    if (isText(file)) openPath(file, { from: newWindow === true ? null : d, newWindow: newWindow === true });
     else if (fs.existsSync(file)) ui.reveal(file);
-  });
-  /** The file last open on the other side of the switch: false when it is gone. */
-  handle('back', (d, file) => {
-    if (!isPath(file) || !fs.existsSync(file)) return false;
-    openPath(file, { from: d });
-    return true;
   });
   handle('drop', async (d, paths) => {
     // the user's own drop may come from any share
@@ -740,11 +732,11 @@ function listen() {
     return true;
   });
   handle('list', (_d, folder) => (folder === null ? roots() : isPath(folder) ? list(folder) : []));
-  on('search', (d, id, root, query, other) => {
+  on('search', (d, id, root, query) => {
     if (!Number.isInteger(id) || !isString(query, 1000) || !isPath(root)) return;
     d.search = id; // a newer search, or an empty query, cancels the one running
-    searchFolder(root, query, {
-      hidden: settings.values.showHidden, other: other === true,
+    searchFiles(root, query, {
+      hidden: settings.values.showHidden, markdownOnly: settings.values.markdownOnly,
       cancelled: () => d.search !== id || d.win.isDestroyed(),
       emit: (hits) => send(d, { type: 'hits', id, hits }),
     }).then((capped) => { if (d.search === id && query) send(d, { type: 'searched', id, capped }); });
@@ -763,8 +755,8 @@ function listen() {
     }
     ui.popup(Menu.buildFromTemplate(items), { window: d.win });
   });
-  on('create', (d, kind, folder, name, other) => {
-    if (['file', 'folder'].includes(kind) && isPath(folder) && isString(name, 255)) create(d, kind, folder, name.trim(), other === true);
+  on('create', (d, kind, folder, name) => {
+    if (['file', 'folder'].includes(kind) && isPath(folder) && isString(name, 255)) create(d, kind, folder, name.trim());
   });
   on('set', (_d, key, value) => { if (isString(key, 40) && !['window', 'recent', 'lastDocument', 'lastExportFolder'].includes(key)
     && (key !== 'pandocPath' || value === '')) set(key, value); }); // a program to run is chosen only in the system's dialog

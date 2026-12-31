@@ -1,7 +1,7 @@
 // Every setting of the program, once: this list makes the settings window, the defaults and the checks on all three systems.
 // Texts are [Polish, English]. `on` limits an option to the Mac ('mac') or to Windows and Linux ('desktop').
 
-/** What opens on the "Other" side, by extension: plain text, and code whose language the editor knows. */
+/** What opens besides Markdown, by extension: plain text, and code whose language the editor knows. */
 export const OTHER = ('txt py pyw js mjs cjs jsx ts mts cts tsx json html htm css scss less xml yaml yml toml ini sql sh bash ps1 '
   + 'c h cc cpp hpp cs java kt go rs rb php swift lua pl r').split(' ');
 
@@ -32,7 +32,6 @@ export const SECTIONS = [
     { title: ['Panel boczny', 'Sidebar'], items: [
       flag('markdownOnly', true, ['Pokazuj tylko pliki .md', 'Show .md files only']),
       flag('showHidden', false, ['Pokazuj ukryte pliki', 'Show hidden files']),
-      flag('foldOutline', false, ['Zwijany spis treści', 'Collapsible outline']),
     ] },
   ] },
   { id: 'editor', title: ['Edytor', 'Editor'], groups: [
@@ -49,6 +48,10 @@ export const SECTIONS = [
     { title: ['Skupienie', 'Focus'], items: [
       flag('focusMode', false, ['Tryb skupienia', 'Focus mode'], { help: ['Przygasza wszystko poza akapitem, w którym piszesz.', 'Dims everything but the paragraph you are writing.'] }),
       flag('typewriter', false, ['Tryb maszyny do pisania', 'Typewriter mode'], { help: ['Wiersz z kursorem zostaje na środku okna.', 'The line with the caret stays in the middle of the window.'] }),
+    ] },
+    { title: ['Spis treści', 'Outline'], items: [
+      flag('outline', false, ['Pokazuj obok tekstu', 'Show beside the text']),
+      flag('foldOutline', false, ['Zwijane nagłówki', 'Collapsible headings'], { needs: 'outline' }),
     ] },
   ] },
   { id: 'images', title: ['Obrazy', 'Images'], groups: [

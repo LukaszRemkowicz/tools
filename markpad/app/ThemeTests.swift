@@ -183,7 +183,6 @@ private func themes(_ folder: URL) async {
     app.applyTheme()
     let out = ProcessInfo.processInfo.environment["MARKPAD_SNAPSHOTS"].map { URL(fileURLWithPath: $0) } ?? folder
     let wc = await openDocument(folder.appendingPathComponent("motywy.md"), themeDocument)
-    wc.showOutline(nil)
     await wait(1.5)
     guard let window = wc.window, let pane = wc.strip.superview else { return check(false, "window") }
     let buttons = [wc.plus, wc.appearanceButton, wc.sidebarButton, wc.outlineButton]
@@ -274,20 +273,29 @@ private func themes(_ folder: URL) async {
     app.toggleWordCount(nil)
     strip("with statistics on again")
 
-    // the two sidebar buttons
-    check(wc.outlineButton.isOn && wc.sidebarButton.isOn && wc.sidebar.tab == 1, "toggles show the outline is open")
+    // the sidebar and the outline, each with its button
+    func outline() async -> Bool { await js(wc, "return !document.getElementById('outline').hidden") as? Bool ?? false }
+    let closed = await outline()
     wc.outlineButton.performClick(nil)
-    check(wc.sidebar.tab == 0 && !wc.outlineButton.isOn && wc.sidebarButton.isOn, "outline button goes back to the files")
+    await wait(0.5)
+    let opened = await outline()
+    check(!closed && opened && wc.outlineButton.isOn && wc.sidebar.tab == 0, "outline button opens the outline beside the text, the tree stays: \(closed) \(opened)")
+    await picture(wc, out.appendingPathComponent("window-outline.png"))
+    wc.outlineButton.performClick(nil)
+    await wait(0.5)
+    check(await !outline() && !wc.outlineButton.isOn && wc.sidebarButton.isOn, "and closes it")
+    if let list = wc.sidebar.tree.enclosingScrollView {
+        check(list.frame.minX == 8 && wc.sidebar.filters.frame.minX == 12 && abs(list.frame.maxX - wc.sidebar.view.bounds.width) < 1,
+              "the tree keeps off the window's edge, the checkboxes in line with it: \(list.frame) \(wc.sidebar.filters.frame)")
+    }
     wc.sidebarButton.performClick(nil)
-    check(await until { Prefs.sidebarHidden && !wc.sidebarButton.isOn && !wc.outlineButton.isOn }, "sidebar button hides the panel")
+    check(await until { Prefs.sidebarHidden && !wc.sidebarButton.isOn }, "sidebar button hides the panel")
     await wait(0.5)
     strip("with the sidebar hidden")
     await picture(wc, out.appendingPathComponent("window-hidden.png"))
     wc.sidebarButton.performClick(nil)
     check(await until { !Prefs.sidebarHidden && wc.sidebarButton.isOn }, "sidebar button brings it back")
     await wait(0.5)
-    wc.outlineButton.performClick(nil)
-    check(wc.sidebar.tab == 1 && wc.outlineButton.isOn, "outline button opens the outline")
 
     // source mode
     _ = await js(wc, "window.markpad.cmd('source')")
@@ -413,7 +421,7 @@ private func themes(_ folder: URL) async {
     app.applyTheme()
     await wait(0.5)
     let top = await js(wc, "window.markpad.view.scrollDOM.scrollTop = 0; await new Promise(r => setTimeout(r, 300)); return document.querySelector('.cm-line').getBoundingClientRect().top") as? Double ?? -1
-    check(top >= 0 && top < 16, "the first line starts just under the strip: \(top)")
+    check(top >= 24 && top <= 36, "the first line has room under the strip: \(top)")
 
     window.setContentSize(NSSize(width: 500, height: 600))
     await wait(1)
