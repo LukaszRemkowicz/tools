@@ -63,14 +63,19 @@
 
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); overflow: hidden; -webkit-font-smoothing: antialiased; }
-#editor { flex: 1; min-height: 0; }
+#workspace { flex: 1; min-height: 0; display: flex; }
+#editor { flex: 1; min-width: 0; }
 #editor .cm-editor { height: 100%; outline: none; }
 #editor .cm-scroller { font-family: var(--font); font-weight: var(--weight); font-size: var(--size, 16px); line-height: var(--leading); overflow: auto; }
-#editor .cm-content { flex: 1 1 0; min-width: 0; max-width: clamp(860px, 88vw, 1200px); margin: 0 auto; padding: 6px 30px 100px; caret-color: var(--text); }
+#editor .cm-content { flex: 1 1 0; min-width: 0; max-width: clamp(860px, 88vw, 1200px); margin: 0 auto; padding: 30px 30px 100px; caret-color: var(--text); }
 #editor .cm-line { padding: 0; }
 /* set per line in live.js, in text sizes */
 #editor .cm-line.cm-spaced { padding-top: calc(var(--size, 16px) * var(--above)); padding-bottom: calc(var(--size, 16px) * var(--below)); }
 #editor .cm-raw .cm-scroller, #editor .cm-raw .cm-content { font-family: var(--mono); font-size: calc(var(--size, 16px) * 0.875); }
+/* a file of code: the whole width, line numbers beside it */
+#editor .cm-code .cm-content { max-width: none; margin: 0; padding: 16px 30px 100px 10px; }
+#editor .cm-code .cm-content:not(.cm-lineWrapping) { flex: 1 0 auto; }
+#editor .cm-code .cm-gutters { background: var(--bg); color: var(--muted); border: 0; padding-left: 8px; }
 ::selection { background: var(--select); }
 
 /* padding, never margin: CodeMirror cannot measure margins, and clicks would land on the wrong line */
@@ -247,6 +252,18 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 .cm-typewriter .cm-content { padding-top: 50vh !important; padding-bottom: 50vh !important; }
 #editor .cm-panels { font-family: -apple-system, sans-serif; }
 
+/* the headings, beside the text */
+#outline { flex: none; box-sizing: border-box; width: clamp(140px, 26%, 260px); overflow: auto; padding: 26px 10px 26px 12px; border-left: 1px solid var(--line); font: 13px/1.45 -apple-system, 'Segoe UI', Ubuntu, sans-serif; color: var(--muted); }
+#outline[hidden] { display: none; }
+#outline div { display: flex; }
+#outline .leaf { text-indent: 18px; }
+#outline p { margin: 0; padding: 3px 6px; }
+#outline button { padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#outline .heading { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#outline .fold { flex: none; width: 18px; padding: 3px 0; text-align: center; }
+#outline .fold[aria-expanded='true'] { transform: rotate(90deg); }
+#outline button:hover { background: var(--block-bg); color: var(--text); }
+#outline button:focus-visible { outline: 2px solid var(--link); }
 #toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 12px; border-bottom: 1px solid var(--rule); font: 600 13px/1 -apple-system, 'Segoe UI', sans-serif; }
 #toolbar[hidden] { display: none; }
 #toolbar button { display: grid; place-items: center; width: 30px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); font: inherit; }

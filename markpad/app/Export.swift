@@ -182,8 +182,10 @@ extension EditorWindowController {
     func export(_ kind: ExportKind, to destination: URL) async throws {
         guard let markdown else { return }
         let source = markdown.fileURL
-        guard destination.standardizedFileURL != source?.standardizedFileURL, !isMarkdown(destination) else {
-            throw ExportError(L("Eksport nie może nadpisać dokumentu Markdown.", "An export cannot replace a Markdown document."))
+        // most disks take page.HTML and page.html for one file
+        func place(_ url: URL?) -> String? { url?.resolvingSymlinksInPath().path.lowercased() }
+        guard place(destination) != place(source), !isMarkdown(destination) else {
+            throw ExportError(L("Eksport nie może nadpisać otwartego dokumentu ani pliku Markdown.", "An export cannot replace the open document or a Markdown file."))
         }
         let files = FileManager.default
         let folder = source?.deletingLastPathComponent() ?? files.homeDirectoryForCurrentUser
@@ -199,7 +201,10 @@ extension EditorWindowController {
                                   L("Zainstaluj go poleceniem:\n\nbrew install pandoc\n\nJeśli już go masz, wskaż go w ustawieniach.", "Install it with:\n\nbrew install pandoc\n\nIf you have it already, choose it in the settings."))
             }
             let input = scratch.appendingPathComponent("input.md")
-            try Data(markdown.file.text.utf8).write(to: input)
+            var fence = "```", text = markdown.file.text
+            while text.contains(fence) { fence += "`" }
+            if markdown.isPlain { text = "\(fence)\n\(text)\n\(fence)" }
+            try Data(text.utf8).write(to: input)
             try await Task.detached {
                 var format = "gfm+tex_math_dollars-yaml_metadata_block"
                 let empty = URL(fileURLWithPath: "/dev/null")
@@ -254,7 +259,8 @@ extension EditorWindowController {
         let panel = NSSavePanel()
         let source = markdown?.fileURL
         panel.directoryURL = exportFolder(beside: source)
-        panel.nameFieldStringValue = (source?.deletingPathExtension().lastPathComponent ?? L("Dokument", "Document")) + "." + kind.ext
+        let own = source?.pathExtension.lowercased() == kind.ext  // page.html as HTML: not onto itself
+        panel.nameFieldStringValue = (source?.deletingPathExtension().lastPathComponent ?? L("Dokument", "Document")) + (own ? "-export." : ".") + kind.ext
         if let type = UTType(filenameExtension: kind.ext) { panel.allowedContentTypes = [type] }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }

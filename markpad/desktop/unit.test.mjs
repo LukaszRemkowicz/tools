@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decode, encode, atomicWrite, within, placeImage } from './src/files.js';
+import { decode, encode, atomicWrite, within, readFolder, placeImage } from './src/files.js';
 import { openSettings, startsInEnglish, DEFAULTS, OPTIONS } from './src/settings.js';
-import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf, reachable, fileOfURL, badName } from './src/paths.js';
+import { resolveRequest, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, shareOf, reachable, fileOfURL, badName, isHidden } from './src/paths.js';
 import { EditorState } from '../web/node_modules/@codemirror/state/dist/index.js';
 import { keymap } from '../web/node_modules/@codemirror/view/dist/index.js';
 import { liveBlocks } from '../web/live.js';
-import { searchFolder, find, SEARCH_LIMIT } from './src/search.js';
+import { searchFiles, find, SEARCH_LIMIT } from './src/search.js';
 import { statLabel, statValue } from './shell/stats.js';
 import { setEnglish } from './shell/i18n.js';
 import { menuTemplate } from './src/menu.js';
@@ -177,22 +177,52 @@ test('the first start speaks the language of the system, later ones the chosen o
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('search folds case and Polish letters, skips what it should, stops at the limit', async () => {
+test('search finds files by name, skips what it should, stops at the limit', async () => {
   const root = temp();
-  const text = '\uFEFFpierwszy\r\nŻółty liść i żółty kot\r\n';
-  put(root, 'a.md', text);
-  put(root, 'sub/żółty.markdown', 'nic');
-  for (const name of ['sub/b.txt', '.ukryte/c.md', 'node_modules/d.md', '.git/e.md']) put(root, name, text);
-  put(root, 'zly.md', Buffer.concat([Buffer.from('zolty'), Buffer.from([0xFF])]));
-  const hits = [];
-  assert.equal(await searchFolder(root, 'ZOLTY', { hidden: false, emit: (h) => hits.push(...h) }), false);
-  assert.deepEqual(hits.map((h) => [path.basename(h.path), h.line]), [['a.md', 2], ['żółty.markdown', null]]);
-  assert.equal(hits[0].text.slice(hits[0].match[0], hits[0].match[0] + hits[0].match[1]), 'Żółty');
+  for (const name of ['Żółty kot.md', 'tekst.md', 'sub/żółty.markdown', 'sub/żółty.txt', 'sub/zolty.py', 'sub/zolty.png', '.ukryte/zolty.md', 'node_modules/zolty.md', '.git/zolty.md']) put(root, name, 'zolty');
+  const run = async (query, options = {}) => {
+    const hits = [];
+    const capped = await searchFiles(root, query, { hidden: false, emit: (h) => hits.push(...h), ...options });
+    return { capped, hits, names: hits.map((h) => path.relative(root, h.path).split(path.sep).join('/').normalize()) };
+  };
+  const usual = await run('ZOLTY');
+  assert.equal(usual.capped, false);
+  assert.deepEqual(usual.names, ['Żółty kot.md', 'sub/żółty.markdown']);
+  const [from, length] = usual.hits[0].match;
+  assert.equal(path.basename(usual.hits[0].path).slice(from, from + length).normalize(), 'Żółty');
+  assert.deepEqual((await run('zolty', { hidden: true })).names, ['Żółty kot.md', '.ukryte/zolty.md', 'sub/żółty.markdown']);
+  assert.deepEqual((await run('zolty', { markdownOnly: false })).names.sort(), ['Żółty kot.md', 'sub/żółty.markdown', 'sub/żółty.txt', 'sub/zolty.py'].sort());
+  assert.deepEqual((await run('zolty', { cancelled: () => true })).names, []);
   assert.deepEqual(find('e', 'e\u0301x'), [0, 2]);
-  put(root, 'many.md', 'x\n'.repeat(600));
-  const many = [];
-  assert.equal(await searchFolder(root, 'x', { hidden: false, emit: (h) => many.push(...h) }), true);
-  assert.equal(many.length, SEARCH_LIMIT);
+  // the nearest first, linked folders left out, and an end as soon as a newer search starts
+  for (const name of ['near/deep/gleba.md', 'open/gleba.md']) put(root, name, '');
+  fs.symlinkSync(path.join(root, 'open'), path.join(root, 'zlink'), 'junction');
+  assert.deepEqual((await run('gleba')).names, ['open/gleba.md', 'near/deep/gleba.md']);
+  const some = [];
+  await searchFiles(root, 'gleba', { hidden: false, cancelled: () => some.length > 0, emit: (h) => some.push(...h) });
+  assert.equal(some.length, 1);
+  assert.ok(isHidden('$RECYCLE.BIN', 'win32') && isHidden('System Volume Information', 'win32') && isHidden('.git', 'linux'));
+  assert.ok(!isHidden('$RECYCLE.BIN', 'linux') && !isHidden('notes', 'win32'));
+  for (let n = 0; n < 600; n++) put(root, `many/x${n}.md`, '');
+  const many = await run('x');
+  assert.equal(many.capped, true);
+  assert.equal(many.hits.length, SEARCH_LIMIT);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a folder is read once at a time, and each reading is fresh', async () => {
+  const root = temp(), real = fs.promises.readdir;
+  let running = 0, most = 0;
+  fs.promises.readdir = async (...args) => { most = Math.max(most, ++running); try { return await real(...args); } finally { running--; } };
+  try {
+    const first = readFolder(root), others = [readFolder(root), readFolder(root)];
+    put(root, 'new.md', '');
+    await first;
+    for (const items of await Promise.all(others)) assert.deepEqual(items.map((i) => i.name), ['new.md']);
+    assert.equal(most, 1);
+    await assert.rejects(readFolder(path.join(root, 'none')));
+    await assert.rejects(readFolder(path.join(root, 'none')));
+  } finally { fs.promises.readdir = real; }
   fs.rmSync(root, { recursive: true, force: true });
 });
 

@@ -14,16 +14,22 @@
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSDesktopFolderUsageDescription</key><string>Markpad otwiera i zapisuje Twoje pliki Markdown.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Markpad otwiera i zapisuje Twoje pliki Markdown.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>Markpad otwiera i zapisuje Twoje pliki Markdown.</string>
-  <key>NSRemovableVolumesUsageDescription</key><string>Markpad otwiera i zapisuje Twoje pliki Markdown.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Markpad pokazuje, otwiera i zapisuje Twoje pliki.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Markpad pokazuje, otwiera i zapisuje Twoje pliki.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Markpad pokazuje, otwiera i zapisuje Twoje pliki.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Markpad pokazuje, otwiera i zapisuje Twoje pliki.</string>
   <key>CFBundleDocumentTypes</key>
   <array><dict>
     <key>CFBundleTypeName</key><string>Markdown</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
+    <key>NSDocumentClass</key><string>MarkdownDocument</string>
+  </dict><dict>
+    <key>CFBundleTypeName</key><string>Text</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>public.plain-text</string></array>
     <key>NSDocumentClass</key><string>MarkdownDocument</string>
   </dict></array>
   <key>UTImportedTypeDeclarations</key>

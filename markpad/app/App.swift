@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 enum Prefs {
     static var lightTheme: String {
@@ -99,6 +100,16 @@ var systemIsDark: () -> Bool = { UserDefaults.standard.string(forKey: "AppleInte
 /// The self test's files stay out of "recent documents", and so does everything when the user wants no such list.
 final class DocumentController: NSDocumentController {
     static var testNoted: [URL] = []
+
+    /// By name: for the system .ts is a video, and .toml nothing at all.
+    override func typeForContents(of url: URL) throws -> String {
+        isMarkdown(url) ? markdownType : isOther(url) ? plainType : try super.typeForContents(of: url)
+    }
+    override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?, completionHandler: @escaping (Int) -> Void) {
+        let others = otherExtensions.compactMap { UTType(filenameExtension: $0)?.identifier }
+        super.beginOpenPanel(openPanel, forTypes: inTypes.map { $0 + others }, completionHandler: completionHandler)
+    }
+
     override func noteNewRecentDocumentURL(_ url: URL) {
         guard Prefs.flag("keepRecent") else { return }
         if uiTestFile == nil { super.noteNewRecentDocumentURL(url) } else { Self.testNoted.append(url) }
@@ -217,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func resetOptions() {
         Prefs.reset()
         // each of these stands for its whole group
-        ["lightTheme", "zoom", "showHidden", "foldOutline", "wordCount", "focusMode", "textSize"].forEach(apply)
+        ["lightTheme", "zoom", "showHidden", "wordCount", "focusMode", "textSize"].forEach(apply)
         settings.refresh()
     }
 
@@ -226,7 +237,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case "lightTheme", "darkTheme", "separateDark": applyTheme()
         case "zoom": editorControllers.forEach { $0.web.pageZoom = Prefs.zoom }
         case "markdownOnly", "showHidden": editorControllers.forEach { $0.sidebar.applyFilter() }
-        case "foldOutline": editorControllers.forEach { $0.sidebar.arrangeOutline() }
         case "wordCount", "readingSpeed": editorControllers.forEach { $0.arrangeCounter() }
         case "focusMode", "typewriter": editorControllers.forEach { $0.applyModes() }
         case "keepRecent": if !Prefs.flag(key) { NSDocumentController.shared.clearRecentDocuments(nil) }
@@ -363,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item(L("Wklej", "Paste"), #selector(NSText.paste(_:)), "v"),
             item(L("Zaznacz wszystko", "Select All"), #selector(NSText.selectAll(_:)), "a"), sep(),
             web(L("Znajdź", "Find"), "find", "f"),
-            item(L("Szukaj w folderze", "Find in Folder"), #selector(EditorWindowController.showSearch(_:)), "f", [.command, .shift]),
+            item(L("Znajdź plik", "Find File"), #selector(EditorWindowController.showSearch(_:)), "f", [.command, .shift]),
         ])
         _ = menu(L("Akapit", "Paragraph"),
             (1...6).map { web(L("Nagłówek \($0)", "Heading \($0)"), "h\($0)", "\($0)") } + [
@@ -389,7 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             mine(L("Tryb maszyny do pisania", "Typewriter Mode"), #selector(toggleTypewriter(_:)), String(UnicodeScalar(NSF9FunctionKey)!), []), sep(),
             item(L("Panel boczny", "Sidebar"), #selector(EditorWindowController.toggleFileSidebar(_:)), "l", [.command, .shift]),
             item(L("Pliki", "Files"), #selector(EditorWindowController.showFiles(_:)), "3", [.control, .command]),
-            item(L("Spis treści", "Outline"), #selector(EditorWindowController.showOutline(_:)), "1", [.control, .command]),
+            item(L("Spis treści", "Outline"), #selector(EditorWindowController.toggleOutline(_:)), "1", [.control, .command]),
             mine(L("Pokaż ukryte pliki", "Show Hidden Files"), #selector(toggleHidden(_:)), ".", [.command, .shift]),
             mine(L("Licznik słów", "Word Count"), #selector(toggleWordCount(_:))), sep(),
             item(L("Powiększ", "Zoom In"), #selector(EditorWindowController.zoomIn(_:)), "="),

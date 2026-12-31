@@ -49,7 +49,7 @@ function silence(context) {
       await seen.onBox?.(options);
       return answer;
     },
-    saveDialog: async () => seen.saves.shift() ?? null,
+    saveDialog: async (_win, options) => { seen.offered = path.basename(options.defaultPath); return seen.saves.shift() ?? null; },
     openDialog: async () => [],
     external: (url) => seen.external.push(url),
     reveal: (file) => seen.revealed.push(file),
@@ -134,16 +134,16 @@ async function everyOption(context, d, seen, check) {
   await until(() => copied.length, 'copy');
   check(copied[0].text === 'ważne' && copied[0].html.includes('<mark>ważne</mark>'), 'a formatted copy reaches the clipboard');
 
-  await js(d, "document.querySelector('[data-tab=\"1\"]').click()");
+  await option(d, 'outline', true);
   await option(d, 'foldOutline', true);
-  const rows = () => js(d, "document.querySelectorAll('#outline .row').length"), fold = () => js(d, "document.querySelector('#outline .fold').click()");
+  const rows = () => inEditor(d, "w.document.querySelectorAll('#outline .heading').length"), fold = () => inEditor(d, "void w.document.querySelector('#outline .fold').click()");
   const counts = [await rows()];
   await fold();
   counts.push(await rows());
   await fold();
   counts.push(await rows());
   check(counts.join() === '3,1,3', `the outline folds ${counts}`);
-  await js(d, "document.querySelector('[data-tab=\"0\"]').click()");
+  await option(d, 'outline', false);
 
   const dropped = async (name) => {
     await inEditor(d, 'void m.view.dispatch({ selection: { anchor: m.view.state.doc.length } })');
@@ -329,6 +329,75 @@ export async function selftest(context) {
     check(bytes(out).toString() === 'their last\n', 'conflict: Revert');
     await closeDocument(w);
 
+    step('autosave');
+    const auto = file('auto.md', 'a\n');
+    w = await opened(auto, { newWindow: true });
+    seen.boxes.length = 0;
+    await type(w, 'off\n');
+    await sleep(1500);
+    check(bytes(auto).toString() === 'a\n', 'autosave is off at first');
+    set('autosave', true);
+    await until(() => bytes(auto).toString() === 'a\noff\n', 'turned on');
+    await type(w, 'on\n');
+    await until(() => bytes(auto).toString() === 'a\noff\non\n' && w.win.getTitle() === 'auto.md', 'autosave');
+    check(!seen.boxes.length, 'autosave writes what was typed, without questions');
+    fs.writeFileSync(auto, 'theirs, longer\n');
+    await type(w, 'mine\n');
+    await until(() => seen.boxes.length === 1 && !w.busy, 'conflict');
+    await type(w, 'more\n');
+    await sleep(1500);
+    check(seen.boxes.length === 1 && bytes(auto).toString() === 'theirs, longer\n', 'autosave asks once about an outside change and writes nothing');
+    seen.answers = [0];
+    await documentCommand('save', w);
+    await type(w, 'end\n');
+    await until(() => bytes(auto).toString().endsWith('mine\nmore\nend\n'), 'after the conflict');
+    check(true, 'autosave goes on after the conflict is settled');
+    // a passing failure: said once, and tried again
+    const rename = fs.renameSync;
+    seen.boxes.length = 0;
+    fs.renameSync = (from, to) => { if (to.endsWith("auto.md")) throw Object.assign(new Error('busy'), { code: 'EIO' }); return rename(from, to); };
+    await type(w, 'busy\n');
+    await until(() => seen.boxes.length === 1 && !w.busy, 'the error');
+    await documentCommand('save', w);
+    await type(w, 'still\n');
+    await sleep(1500);
+    fs.renameSync = rename;
+    check(seen.boxes.length === 2 && !bytes(auto).toString().includes('busy'), `an error is said once by itself, and once to Save: ${seen.boxes.length}`);
+    await type(w, 'free\n');
+    await until(() => bytes(auto).toString().endsWith('busy\nstill\nfree\n'), 'after the error');
+    check(seen.boxes.length === 2, 'autosave goes on once the file can be written');
+    seen.boxes.length = 0;
+    await type(w, 'last');
+    check(await closeDocument(w) && !seen.boxes.length && bytes(auto).toString().endsWith('free\nlast'), 'closing saves without a question');
+    w = await opened(auto, { newWindow: true });
+    const untouched = bytes(auto).toString();
+    fs.unlinkSync(auto);
+    await type(w, 'gone');
+    await sleep(1500);
+    check(!fs.existsSync(auto), 'autosave does not bring back a deleted file');
+    seen.answers = [1];
+    await closeDocument(w);
+    // given up in one window while the program still asks about another: must not be written after all
+    fs.writeFileSync(auto, untouched);
+    w = await opened(auto, { newWindow: true });
+    const other = await fresh();
+    await type(other, 'untitled');
+    await type(w, 'x');
+    fs.writeFileSync(auto, 'theirs again\n');
+    seen.boxes.length = 0;
+    seen.answers = [1, 2]; // this window: Don’t Save; the untitled one: Cancel, a while later
+    let during = '';
+    seen.onBox = async () => { if (seen.boxes.length === 2) { fs.writeFileSync(auto, untouched); await sleep(1500); during = bytes(auto).toString(); } };
+    app.quit();
+    await until(() => seen.boxes.length === 2 && during && !other.busy, 'quit');
+    seen.onBox = null;
+    check(during === untouched, 'text the user gave up is not autosaved while Quit still asks');
+    set('autosave', false);
+    seen.answers = [1];
+    await closeDocument(w);
+    seen.answers = [1];
+    await closeDocument(other);
+
     step('sidebar and search');
     file('pic.png', makePng(40, 20));
     file('.hidden.md', 'h');
@@ -344,15 +413,29 @@ export async function selftest(context) {
     check(await until(async () => (await names()).includes('.hidden.md'), 'hidden'), 'tree: hidden files');
     set('showHidden', false);
     set('markdownOnly', true);
+    // a disk that is plugged in, then taken out
+    const { access } = fs.promises, { readFileSync } = fs, windows = process.platform === 'win32', disk = windows ? 'Q:' : 'USB';
+    fs.promises.access = async (p, ...rest) => (p === 'Q:\\' ? undefined : access(p, ...rest));
+    fs.readFileSync = (p, ...rest) => readFileSync(p, ...rest) + (p === '/proc/mounts' ? 'x /media/markpad/USB ext4 rw 0 0\n' : '');
+    if (windows) fs.readFileSync = readFileSync;
+    actions.shell({ type: 'refresh' }, d.win);
+    const plugged = await until(async () => (await names()).includes(disk), 'disk');
+    Object.assign(fs, { readFileSync });
+    fs.promises.access = access;
+    const open = (await names()).includes('out.md');
+    actions.shell({ type: 'refresh' }, d.win);
+    check(plugged && open && await until(async () => !(await names()).includes(disk), 'no disk'), 'a disk plugged in while Markpad runs comes to the tree and goes away, open folders stay open');
 
-    await js(d, `(() => { document.querySelector('[data-tab="2"]').click(); const q = document.getElementById('query');
-      q.value = 'ZAZOLC'; q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()`);
+    await js(d, `(() => { document.querySelector('[data-tab="1"]').click(); const q = document.getElementById('query');
+      q.value = 'ZOLTY'; q.dispatchEvent(new Event('input')); })()`);
     const status = await until(async () => { const t = await js(d, "document.getElementById('status').textContent"); return t && t !== 'Szukam…' && t; }, 'search');
-    check(status === 'Dopasowania: 1' && (await js(d, "document.getElementById('hits').textContent")).includes('Zażółć'), 'search without Polish letters');
-    await js(d, "void [...document.querySelectorAll('#hits .row')].at(-1).click()");
+    check(status === 'Znalezione pliki: 1' && (await js(d, "document.getElementById('hits').textContent")).normalize() === 'żółty.mdsub', `a file by its name while typing, without Polish letters: ${status}`);
+    const key = (name) => js(d, `(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true })), document.activeElement.className || document.activeElement.id)`);
+    check(await js(d, "document.activeElement.id") === 'query' && await key('ArrowDown') === 'row' && await key('ArrowUp') === 'query', 'the arrows go between the field and the results');
+    await key('Enter');
     await until(() => d.path?.endsWith('żółty.md'), 'hit opens');
     await loaded(d);
-    check(true, 'a hit opens the file in the same window');
+    check(true, 'Enter opens the file in the same window');
 
     const fit = await js(d, `(() => { const side = document.getElementById('sidebar'), was = side.style.width, tabs = document.getElementById('tabs');
       side.style.width = '180px';
@@ -360,12 +443,89 @@ export async function selftest(context) {
       const ok = tabs.scrollWidth <= tabs.clientWidth && all.every((r) => r.height < 24 && r.right <= side.getBoundingClientRect().right);
       side.style.width = was;
       return ok; })()`);
-    check(fit, 'the three tabs fit on one line in the narrowest sidebar');
+    check(fit, 'the tabs fit on one line in the narrowest sidebar');
+    step('plain text');
+    const note = file('sub/notatka.txt', '# nie nagłówek\r\n**gwiazdki** i `kod`\r\n');
+    const click = () => js(d, `(() => { const row = [...document.querySelectorAll('#tree .row')].find((r) => r.textContent.trim() === 'notatka.txt');
+      if (!row || row.classList.contains('other')) return false; row.click(); return true; })()`);
+    const live = () => inEditor(d, "!!w.document.querySelector('.cm-live, .cm-h1')");
+    await js(d, "void document.querySelector('[data-tab=\"0\"]').click()");
+    check(!await click(), '.txt is not among “.md only”');
+    const wasOpen = d.path;
+    set('markdownOnly', false);
+    actions.shell({ type: 'refresh' }, d.win);
+    await until(click, '.txt in the tree');
+    await until(() => d.path?.endsWith('notatka.txt'), '.txt opens');
+    await loaded(d);
+    check(!await live() && await inEditor(d, "m.view.contentDOM.innerText.includes('**gwiazdki** i `kod`')"), 'a click opens .txt, and it shows its characters');
+    await inEditor(d, "void m.cmd('bold')");
+    await type(d, 'koniec');
+    await documentCommand('save', d);
+    check(bytes(note).toString() === '# nie nagłówek\r\n**gwiazdki** i `kod`\r\nkoniec', '.txt is saved as it was, formatting commands do nothing');
+    const noteHTML = path.join(home, 'notatka.html');
+    await exportTo('bare', d, noteHTML);
+    check(/# nie nagłówek/.test(bytes(noteHTML)) && /\*\*gwiazdki\*\*/.test(bytes(noteHTML)) && !/<h1/.test(bytes(noteHTML)), '.txt is exported as it is');
+    seen.saves = [path.join(home, 'sub', 'notatka.md')];
+    await documentCommand('rename', d);
+    check(await until(live, 'live') && !fs.existsSync(note), 'renamed to .md it becomes Markdown');
+
+    step('code');
+    const script = file('sub/skrypt.py', 'def f():\n    return 1\n');
+    await openPath(script, { from: d });
+    await loaded(d);
+    check(await until(() => inEditor(d, "!!w.document.querySelector('.tok-keyword') && !!w.document.querySelector('.cm-lineNumbers')"), 'colours') && !await live(), 'code has colours and line numbers');
+    await until(async () => (await names()).includes('skrypt.py') && (await names()).includes('notatka.md'), 'the tree');
+    check(true, 'the tree has code and Markdown together');
+    await inEditor(d, `void (m.view.dispatch({ changes: { from: m.view.state.doc.length, insert: 'def g():' }, selection: { anchor: m.view.state.doc.length + 8 } }),
+      m.view.contentDOM.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true })),
+      m.view.dispatch(m.view.state.replaceSelection('pass')))`);
+    await documentCommand('save', d);
+    check(bytes(script).toString() === 'def f():\n    return 1\ndef g():\n    pass', 'Enter indents as the language does');
+    const codeHTML = path.join(home, 'skrypt.html');
+    await exportTo('bare', d, codeHTML);
+    check(/tok-keyword">def/.test(bytes(codeHTML)), 'exported code keeps its colours');
+    const holder = await opened(file('sub/drugi.md', '# drugi\n'), { newWindow: true });
+    await openPath(holder.path, { from: d });
+    await sleep(300);
+    check(d.path === script, 'a file open in another window is not opened here');
+    await closeDocument(holder);
+    const text = d.text;
+    await drop(d, [path.join(home, 'pic.png')]);
+    await sleep(300);
+    check(d.text === text, 'a picture dropped on code writes nothing into it');
+    const known = new Set(docs);
+    await documentCommand('duplicate', d);
+    const twin = [...docs].find((x) => !known.has(x));
+    await loaded(twin);
+    check(await until(() => inEditor(twin, "!!w.document.querySelector('.cm-lineNumbers .cm-gutterElement') && !w.document.querySelector('.cm-live')"), 'copy'), 'a duplicate of code is code');
+    const twinFile = path.join(home, 'sub', 'kopia.py');
+    seen.saves = [twinFile];
+    await documentCommand('save', twin);
+    check(bytes(twinFile).equals(bytes(script)), 'and is saved as it is');
+    await closeDocument(twin);
+    seen.saves = [];
+    const offered = [];
+    for (const [name, text] of [['sub/Makefile', 'a:\n\tb\n'], ['sub/strona.HTML', '<p>a</p>\n']]) {
+      await openPath(file(name, text), { newWindow: true });
+      const x = [...docs].find((one) => one.path?.endsWith(path.basename(name)));
+      await loaded(x);
+      if (name.endsWith('HTML')) await exportTo('html', x); else await documentCommand('saveAs', x);
+      offered.push(seen.offered);
+      await closeDocument(x);
+    }
+    check(offered.join() === 'Makefile,strona-export.html', `a name without an extension stays, a page is not exported onto itself: ${offered}`);
+    set('markdownOnly', true);
+    await openPath(wasOpen, { from: d });
+    await loaded(d);
+
     step('outline and counter');
     await openPath(file('o.md', '# Raz\n\ntekst jeden dwa\n\n## Dwa\n'), { from: d });
     await loaded(d);
     await js(d, "void document.getElementById('outlineButton').click()");
-    check(await until(() => js(d, "[...document.querySelectorAll('#outline .row')].map(r => r.textContent.trim()).join() === 'Raz,Dwa'"), 'outline'), 'outline');
+    check(await until(() => inEditor(d, "[...w.document.querySelectorAll('#outline .heading')].map(r => r.textContent).join() === 'Raz,Dwa'"), 'outline')
+      && await js(d, "document.getElementById('outlineButton').ariaPressed === 'true' && !document.getElementById('tree').hidden"), 'outline beside the text, the tree stays');
+    await inEditor(d, "void [...w.document.querySelectorAll('#outline .heading')].at(-1).click()");
+    check(await inEditor(d, 'm.view.state.doc.lineAt(m.view.state.selection.main.head).text') === '## Dwa', 'a heading leads to its line');
     const counter = () => js(d, "document.querySelector('#counter span').textContent");
     check(await until(async () => (await counter()) === '5 słów', 'counter'), 'counter');
 
@@ -470,7 +630,7 @@ export async function selftest(context) {
     set('zoom', 1);
     step('after export');
     seen.boxes.length = 0;
-    check(await exportTo('html', d, doc) === false && seen.boxes[0]?.detail === 'Eksport nie może nadpisać dokumentu Markdown.', 'export never replaces Markdown');
+    check(await exportTo('html', d, doc) === false && seen.boxes[0]?.detail === 'Eksport nie może nadpisać otwartego dokumentu ani pliku Markdown.', 'export never replaces Markdown');
     await documentCommand('print', d);
     check(seen.external.pop() === 'print', 'print');
 
@@ -671,7 +831,7 @@ export async function selftest(context) {
     await loaded(d);
     await inEditor(d, 'void m.gotoLine(1)');
     const extra = await fresh();
-    await js(d, `(() => { document.querySelector('[data-tab="2"]').click(); const q = document.getElementById('query');
+    await js(d, `(() => { document.querySelector('[data-tab="1"]').click(); const q = document.getElementById('query');
       q.value = 'no such words'; q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()`);
     await until(() => js(d, "document.getElementById('status').textContent === 'Brak wyników'"), 'status');
     await until(() => inEditor(d, "!!w.document.querySelector('.cm-image-broken') && !!w.document.querySelector('.cm-atomic-table td')"), 'broken image');

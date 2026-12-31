@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { decode, encode, atomicWrite, realTarget, within, placeImage } from './src/files.js';
-import { openSettings, startsInEnglish } from './src/settings.js';
-import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, IMAGES } from './src/paths.js';
-import { searchFolder, byName } from './src/search.js';
+import { decode, encode, atomicWrite, realTarget, within, readFolder, placeImage } from './src/files.js';
+import { OPTIONS, openSettings, startsInEnglish } from './src/settings.js';
+import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isHidden, isMarkdown, isText, IMAGES } from './src/paths.js';
+import { searchFiles, byName } from './src/search.js';
 import { KINDS, findPandoc, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
 import { menuTemplate, themeItems, statsItems, editItems } from './src/menu.js';
 import { L, setEnglish } from './shell/i18n.js';
@@ -64,6 +64,8 @@ const docOf = (win) => [...docs].find((d) => d.win === win);
 const current = (win) => docOf(win) ?? docOf(BrowserWindow.getFocusedWindow()) ?? lastUsed;
 const send = (d, message) => { if (d && !d.win.isDestroyed()) d.win.webContents.send('shell', message); };
 const dirty = (d) => d.text !== d.saved;
+/** The name of a file that is not Markdown, else ''. A copy without a file yet is of its original's kind (`like`). */
+const plain = (d) => { const name = d.path ? path.basename(d.path) : d.like; return name && !isMarkdown(name) ? name : ''; };
 const nameOf = (d) => (d.path ? path.basename(d.path) : L('Bez nazwy', 'Untitled'));
 const folderOf = (d) => (d.path ? path.dirname(d.path) : os.homedir());
 const untouched = (d) => !d.path && !d.text && !d.saved && !d.busy;
@@ -93,7 +95,7 @@ function queue(d, task) {
 
 const inPage = (d, script) => d.win.webContents.executeJavaScript(script);
 // a hung page must not hold up the question that follows
-const lock = async (d, on) => { if (d.ready && !d.win.isDestroyed()) await within(inPage(d, `window.shell.lock(${!!on})`), 3000).catch(() => {}); };
+const lock = async (d, on) => { d.locked = !!on; if (d.ready && !d.win.isDestroyed()) await within(inPage(d, `window.shell.lock(${!!on})`), 3000).catch(() => {}); };
 const renderHTML = (d, options) => within(inPage(d, `window.shell.exportHTML(${JSON.stringify(options)})`), 60_000, tooSlow());
 
 /** The text of the page itself: the last keystroke must never be lost. */
@@ -111,10 +113,10 @@ function retitle(d) {
 
 function load(d, keep = false) {
   d.id++;
+  d.locked = false; // a new text unlocks the page
   retitle(d);
   if (d.ready) {
-    send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, line: d.line });
-    d.line = null;
+    send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, plain: plain(d) });
   }
 }
 
@@ -126,7 +128,7 @@ function remember(file) {
 
 /** Puts a file (or nothing) in the window; whatever was there has been dealt with. */
 function place(d, file, data, content) {
-  Object.assign(d, { path: file, bom: false, crlf: false, ...content });
+  Object.assign(d, { path: file, like: null, bom: false, crlf: false, ...content });
   d.saved = content?.text ?? '';
   d.text = d.saved;
   d.disk = data;
@@ -137,7 +139,7 @@ function place(d, file, data, content) {
 
 /** The document's file is now elsewhere. */
 function moved(d) {
-  send(d, { type: 'moved', dir: markpadURL(folderOf(d)), path: d.path });
+  send(d, { type: 'moved', dir: markpadURL(folderOf(d)), path: d.path, plain: plain(d) });
   retitle(d);
 }
 
@@ -170,7 +172,7 @@ function createWindow() {
       spellcheck: false, backgroundThrottling: !hidden,
     },
   });
-  const d = { win, path: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, line: null, busy: 0, chain: Promise.resolve(), stats: null, search: 0 };
+  const d = { win, path: null, like: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, locked: false, busy: 0, timer: null, refused: null, chain: Promise.resolve(), stats: null, search: 0 };
   docs.add(d);
   lastUsed = d;
 
@@ -192,7 +194,7 @@ function createWindow() {
     e.preventDefault();
     app.quit();
   });
-  win.on('closed', () => { clearTimeout(timer); docs.delete(d); if (lastUsed === d) lastUsed = [...docs].at(-1) ?? null; });
+  win.on('closed', () => { clearTimeout(timer); clearTimeout(d.timer); docs.delete(d); if (lastUsed === d) lastUsed = [...docs].at(-1) ?? null; });
   win.webContents.on('render-process-gone', () => { d.ready = false; if (!win.isDestroyed()) win.loadURL(SHELL); });
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(settings.values.zoom));
   win.webContents.on('context-menu', (_e, params) => {
@@ -210,12 +212,20 @@ function createWindow() {
 
 // ---- documents ----
 
+const asked = new Map();
+/** Whether `file` is there; null when its disk does not answer in time. A lost network disk is asked once, not again and again. */
+const isThere = (file, ms = 3000) => {
+  if (!asked.has(file)) asked.set(file, fs.promises.access(file).then(() => true, () => false).finally(() => asked.delete(file)));
+  return within(asked.get(file), ms).catch(() => null);
+};
+
 /** The question of closing: true when the window's text may now go. The page stays locked until then. */
 async function confirmClose(d) {
   await lock(d, true);
   await pull(d);
   // deleted by another program: this window may hold the last copy
-  const gone = d.path && d.text && !await fs.promises.access(d.path).then(() => true, () => false);
+  const there = d.path && await isThere(d.path), gone = there === false && d.text;
+  if (there && settings.values.autosave && dirty(d) && untouchedOnDisk(d)) await save(d, false, true);
   if (!dirty(d) && !gone) return true;
   ui.present(d.win);
   const answer = await ui.box(d.win, {
@@ -241,13 +251,15 @@ function closeDocument(d) {
 /** The chosen file, with `.ext` when none was typed; null when cancelled. */
 async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   const base = d.path ? path.parse(d.path).name : L('Dokument', 'Document');
+  // page.html as HTML: not onto itself
+  const own = label !== 'Markdown' && path.extname(d.path ?? '').toLowerCase() === `.${ext}`;
   let file = await ui.saveDialog(d.win, {
-    title, defaultPath: path.join(folder, `${base}.${ext}`),
-    filters: [{ name: label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
+    title, defaultPath: path.join(folder, base + (own ? '-export' : '') + (ext && `.${ext}`)),
+    filters: label === 'Markdown' && plain(d) ? [] : [{ name: label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
     properties: ['showOverwriteConfirmation'],
   });
   if (!file) return null;
-  if (!path.extname(file)) {
+  if (ext && !path.extname(file)) {
     file += '.' + ext;
     // the dialog asked about the name without the extension
     if (fs.existsSync(file) && await ui.box(d.win, {
@@ -263,8 +275,8 @@ async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   return file;
 }
 
-/** A document keeps its extension, a new one gets the chosen one. */
-const extensionOf = (d) => (d.path && path.extname(d.path).slice(1)) || settings.values.newExtension;
+/** A document keeps its extension, also none; a new one gets the chosen one. */
+const extensionOf = (d) => { const file = d.path ?? d.like; return file ? path.extname(file).slice(1) : settings.values.newExtension; };
 
 /** The disk's version replaces what is in the window. */
 function reload(d, data) {
@@ -273,35 +285,63 @@ function reload(d, data) {
   load(d, true);
 }
 
-async function save(d, as = false) {
+/** What was answered, or went wrong, the last time this text met this same file on the disk. */
+const refusal = (d, now) => (now && d.refused?.disk === d.disk && d.refused.now?.equals(now) ? d.refused : null);
+
+/** `auto`: not asked for by the user, so the same error is not said twice and a deleted file stays deleted. */
+async function save(d, as = false, auto = false) {
   await pull(d);
-  let file = d.path;
+  let file = d.path, now = null;
   try {
     if (as || !file) {
       file = await askTarget(d, extensionOf(d), 'Markdown');
       if (!file) return false;
     }
     const data = encode(d), text = d.text;
-    const now = readIfThere(file);
+    now = readIfThere(file);
+    if (auto && !now) return false;
     if (file === d.path && now && d.disk && !now.equals(d.disk) && !now.equals(data)) {
       const answer = await ui.box(d.win, {
         type: 'warning', message: L(`Inny program zmienił plik „${nameOf(d)}”.`, `Another application changed “${nameOf(d)}”.`),
         buttons: [L('Zachowaj mimo to', 'Save Anyway'), L('Przywróć', 'Revert'), L('Anuluj', 'Cancel')], defaultId: 2, cancelId: 2,
       });
       if (answer === 1) { reload(d, fs.readFileSync(file)); return true; }
-      if (answer !== 0) return false;
+      if (answer !== 0) { d.refused = { disk: d.disk, now, failed: false }; return false; }
     }
     if (!now?.equals(data)) atomicWrite(file, data);
     const elsewhere = file !== d.path;
-    Object.assign(d, { path: file, saved: text, disk: data, stamp: stamp(file) });
+    Object.assign(d, { path: file, like: null, saved: text, disk: data, stamp: stamp(file), refused: null });
     if (elsewhere) { remember(file); moved(d); }
     retitle(d);
-    send(d, { type: 'refresh' });
+    if (elsewhere || !now) send(d, { type: 'refresh' }); // the tree changes only with a new file
     return true;
   } catch (error) {
-    await showError(d, L('Nie udało się zachować pliku.', 'The file could not be saved.'), error);
+    const said = auto && refusal(d, now)?.failed;
+    if (file === d.path) d.refused = { disk: d.disk, now, failed: true };
+    if (!said) await showError(d, L('Nie udało się zachować pliku.', 'The file could not be saved.'), error);
     return false;
   }
+}
+
+const untouchedOnDisk = (d) => { try { return !!d.path && !!d.disk && !!readIfThere(d.path)?.equals(d.disk); } catch { return false; } };
+
+/** Saves by itself once the typing stops. A refusal is final; after an error it keeps trying, quietly. */
+function autosaveLater(d, delay = 1000) {
+  clearTimeout(d.timer);
+  if (!settings.values.autosave) return;
+  d.timer = setTimeout(() => {
+    if (!settings.values.autosave || !d.path || !dirty(d)) return;
+    // a question is open, or was answered while other windows are still asked
+    if (d.busy || d.locked) { autosaveLater(d); return; }
+    queue(d, async () => {
+      // the disk may be gone for a while; a file deleted outside is not brought back, closing asks about it
+      if (!await isThere(d.path)) { autosaveLater(d, 10_000); return; }
+      let now;
+      try { now = readIfThere(d.path); } catch { autosaveLater(d, 10_000); return; }
+      if (!now || refusal(d, now)?.failed === false) return;
+      if (!await save(d, false, true) && refusal(d, now)?.failed) autosaveLater(d, 10_000);
+    });
+  }, delay);
 }
 
 /** Rename… and Move To…: the file itself goes elsewhere. */
@@ -335,7 +375,7 @@ async function documentCommand(name, d) {
     await pull(d);
     if (name === 'duplicate') {
       const copy = createWindow();
-      Object.assign(copy, { text: d.text, bom: d.bom, crlf: d.crlf });
+      Object.assign(copy, { like: d.path ? path.basename(d.path) : d.like, text: d.text, bom: d.bom, crlf: d.crlf });
       load(copy);
     } else if (name === 'revert' && d.path) {
       if (dirty(d) && await ui.box(d.win, {
@@ -371,7 +411,7 @@ async function exportTo(kind, d, destination) {
       if (!file) return false;
       if (!destination) settings.set('lastExportFolder', path.dirname(file));
       await exportDocument({
-        kind, destination: file, source: d.path, text: d.text, home: os.homedir(), pandoc: settings.values.pandocPath,
+        kind, destination: file, source: d.path, plain: !!plain(d), text: d.text, home: os.homedir(), pandoc: settings.values.pandocPath,
         renderHTML: (options) => renderHTML(d, options),
       });
       if (settings.values.revealExport) ui.reveal(file);
@@ -385,19 +425,19 @@ async function exportTo(kind, d, destination) {
 }
 
 /** Into `from`'s window after its question, or into a new window (an empty one is reused). */
-async function openPath(file, { from = null, line = null, newWindow = false } = {}) {
+async function openPath(file, { from = null, newWindow = false } = {}) {
   file = path.resolve(file);
   trust(file);
   const already = () => {
     const other = holding(file);
-    if (other) {
-      ui.present(other.win);
-      if (line) send(other, { type: 'goto', line });
-    }
+    if (other) ui.present(other.win);
     return other;
   };
   const open = already();
-  if (open) return open;
+  if (open) {
+    if (from) moved(from); // the tree goes back to its own file
+    return open;
+  }
   let data, content;
   const read = async () => {
     try {
@@ -409,31 +449,29 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
       if (!d) { d = createWindow(); load(d); }
       ui.present(d.win);
       await showError(d, error.detail ? error.message : L('Nie udało się otworzyć pliku.', 'The file could not be opened.'), error);
-      if (from?.path) moved(from);
+      if (from) moved(from);
       return false;
     }
   };
   if (!await read()) return null;
   if (newWindow || !from) {
     const d = [from, lastUsed, ...docs].find((x) => x && untouched(x)) ?? createWindow();
-    d.line = line;
     place(d, file, data, content);
     if (d.ready) ui.present(d.win);
     return d;
   }
   return queue(from, async () => {
     if (!await confirmClose(from)) {
-      if (from.path) moved(from); // the tree goes back to the open file
+      moved(from); // the tree goes back to the open file
       return null;
     }
     // the question may have taken long: someone else may hold the file now, and it may have changed
     const other = already();
     if (other || !await read()) {
       await lock(from, false);
-      if (from.path) moved(from);
+      moved(from);
       return other ?? null;
     }
-    from.line = line;
     place(from, file, data, content);
     return from;
   });
@@ -492,7 +530,7 @@ async function trash(d, target) {
 
 async function create(d, kind, folder, name) {
   if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) return ui.beep();
-  if (kind === 'file' && !isMarkdown(name)) name += `.${settings.values.newExtension}`;
+  if (kind === 'file' && !isText(name)) name += `.${settings.values.newExtension}`;
   if (badName(name)) {
     return showError(d, L(`Nazwa „${name}” nie może być użyta w Windows.`, `“${name}” cannot be used as a name on Windows.`));
   }
@@ -513,25 +551,25 @@ async function follow(d, href) {
   if (link.external) return ui.external(link.external);
   if (!reachable(link.path, shares()) || !fs.existsSync(link.path)) return ui.beep();
   // only ever reveal: opening could launch a program
-  return isMarkdown(link.path) ? openPath(link.path, { from: d }) : ui.reveal(link.path);
+  return isText(link.path) ? openPath(link.path, { from: d }) : ui.reveal(link.path);
 }
 
 async function drop(d, paths) {
   paths.forEach(trust); // the user's own hand
-  const links = [], home = d.path ? path.dirname(d.path) : null;
+  const links = [], home = d.path ? path.dirname(d.path) : null, code = !!plain(d); // no Markdown links in code
   const { dropFolder, dropMarkdown, imageCopy, relativeImages, dotSlash } = settings.values;
   const link = (file) => imageLink(file, home, path, { picture: false, dot: dotSlash });
   for (const file of paths) {
     let info;
     try { info = fs.statSync(file); } catch { continue; }
     if (info.isDirectory()) {
-      if (dropFolder === 'link') links.push(link(file));
+      if (dropFolder === 'link' && !code) links.push(link(file));
       else send(d, { type: 'expand', path: file });
-    } else if (isMarkdown(file)) {
-      if (dropMarkdown !== 'link') return openPath(file, { from: d });
+    } else if (isText(file)) {
+      if (dropMarkdown !== 'link' || code) return openPath(file, { from: d });
       links.push(link(file));
     }
-    else if (Object.hasOwn(IMAGES, path.extname(file).slice(1).toLowerCase())) {
+    else if (!code && Object.hasOwn(IMAGES, path.extname(file).slice(1).toLowerCase())) {
       let image = file;
       try {
         if (d.path) image = placeImage(file, d.path, imageCopy);
@@ -551,10 +589,7 @@ async function roots() {
   const list = [{ path: home, name: path.basename(home) || home }];
   if (process.platform === 'win32') {
     const drives = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `${letter}:\\`);
-    // a lost network drive may not answer: not waited for
-    const there = await Promise.all(drives.map((drive) => Promise.race([
-      fs.promises.access(drive).then(() => true, () => false), new Promise((done) => setTimeout(done, 1000, false)),
-    ])));
+    const there = await Promise.all(drives.map((drive) => isThere(drive, 1000)));
     drives.filter((_, i) => there[i]).forEach((drive) => list.push({ path: drive, name: drive.slice(0, 2) }));
   } else {
     list.push({ path: '/', name: '/' });
@@ -570,15 +605,14 @@ async function roots() {
 
 async function list(folder) {
   let items;
-  try { items = await fs.promises.readdir(folder, { withFileTypes: true }); } catch { return []; }
-  const system = process.platform === 'win32' ? /^(\$|System Volume Information$|desktop\.ini$)/i : null;
+  try { items = await readFolder(folder); } catch { return []; }
   const found = await Promise.all(items
-    .filter((i) => i.name !== '.DS_Store' && (settings.values.showHidden || (!i.name.startsWith('.') && !system?.test(i.name))))
+    .filter((i) => i.name !== '.DS_Store' && (settings.values.showHidden || !isHidden(i.name)))
     .map(async (i) => {
       const file = path.join(folder, i.name);
       let dir = i.isDirectory();
       if (i.isSymbolicLink()) dir = await fs.promises.stat(file).then((s) => s.isDirectory(), () => false);
-      return { path: file, name: i.name, dir, md: !dir && isMarkdown(file) };
+      return { path: file, name: i.name, dir, md: !dir && isMarkdown(file), text: !dir && isText(file) };
     }));
   return found.sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : byName(a.name, b.name)));
 }
@@ -600,6 +634,7 @@ function set(key, value) {
   if (key === 'sidebarHidden' || key === 'sidebarWidth') return;
   if (key === 'zoom') applyZoom();
   if (key === 'keepRecent' && !value) settings.set('recent', []);
+  if (key === 'autosave') docs.forEach((d) => autosaveLater(d));
   refreshUI();
 }
 
@@ -641,7 +676,7 @@ const actions = {
     const d = current(win);
     const files = await ui.openDialog(d?.win, {
       defaultPath: d ? folderOf(d) : os.homedir(), properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }, { name: L('Wszystkie pliki', 'All files'), extensions: ['*'] }],
+      filters: [{ name: L('Markdown, tekst i kod', 'Markdown, text and code'), extensions: ['md', 'markdown', ...OPTIONS.OTHER] }, { name: L('Wszystkie pliki', 'All files'), extensions: ['*'] }],
     });
     for (const file of files ?? []) await openPath(file, { from: d && untouched(d) ? d : null, newWindow: true });
   },
@@ -653,8 +688,8 @@ const actions = {
   about: (win) => ui.box(current(win)?.win, {
     type: 'info', title: L('O programie Markpad', 'About Markpad'), message: 'Markpad', icon: appIcon(),
     detail: L(
-      `Edytor plików Markdown. Znaczniki znikają podczas pisania, więc od razu widzisz gotowy dokument: nagłówki, listy, tabele i wzory.\n\nPo lewej masz swoje foldery i spis treści, a tekst zapiszesz też jako PDF, HTML albo obraz.\n\nWersja ${version}\nProgramista: Lukasz Remkowicz`,
-      `An editor for Markdown files. The markup disappears as you type, so you see the finished document: headings, lists, tables and formulas.\n\nYour folders and the outline are on the left, and you can also save the text as PDF, HTML or an image.\n\nVersion ${version}\nDeveloper: Lukasz Remkowicz`),
+      `Edytor plików Markdown. Znaczniki znikają podczas pisania, więc od razu widzisz gotowy dokument: nagłówki, listy, tabele i wzory.\n\nPo lewej masz swoje foldery, obok tekstu możesz mieć spis treści, a całość zapiszesz też jako PDF, HTML albo obraz.\n\nWersja ${version}\nProgramista: Lukasz Remkowicz`,
+      `An editor for Markdown files. The markup disappears as you type, so you see the finished document: headings, lists, tables and formulas.\n\nYour folders are on the left, the outline can be beside the text, and you can also save it all as PDF, HTML or an image.\n\nVersion ${version}\nDeveloper: Lukasz Remkowicz`),
     buttons: ['OK'],
   }),
 };
@@ -683,12 +718,13 @@ function listen() {
     if (id !== d.id || typeof text !== 'string') return;
     d.text = text;
     retitle(d);
+    autosaveLater(d);
   });
   on('stats', (d, id, total, selection) => { if (id === d.id && total && typeof total === 'object') d.stats = { total, selection }; });
   on('link', (d, href) => { if (isString(href)) follow(d, href); });
-  on('open', (d, file, line, newWindow) => {
-    if (!isPath(file) || !(line === null || Number.isInteger(line))) return;
-    if (isMarkdown(file)) openPath(file, { from: newWindow === true ? null : d, line, newWindow: newWindow === true });
+  on('open', (d, file, newWindow) => {
+    if (!isPath(file)) return;
+    if (isText(file)) openPath(file, { from: newWindow === true ? null : d, newWindow: newWindow === true });
     else if (fs.existsSync(file)) ui.reveal(file);
   });
   handle('drop', async (d, paths) => {
@@ -701,8 +737,8 @@ function listen() {
   on('search', (d, id, root, query) => {
     if (!Number.isInteger(id) || !isString(query, 1000) || !isPath(root)) return;
     d.search = id; // a newer search, or an empty query, cancels the one running
-    searchFolder(root, query, {
-      hidden: settings.values.showHidden,
+    searchFiles(root, query, {
+      hidden: settings.values.showHidden, markdownOnly: settings.values.markdownOnly,
       cancelled: () => d.search !== id || d.win.isDestroyed(),
       emit: (hits) => send(d, { type: 'hits', id, hits }),
     }).then((capped) => { if (d.search === id && query) send(d, { type: 'searched', id, capped }); });

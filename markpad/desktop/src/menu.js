@@ -64,7 +64,7 @@ export function menuTemplate(act, settings, theme) {
       web(L('Cofnij', 'Undo'), 'undo', 'Ctrl+Z'), web(L('Ponów', 'Redo'), 'redo', 'Ctrl+Shift+Z'), sep,
       ...editItems(), sep,
       web(L('Znajdź', 'Find'), 'find', 'Ctrl+F'),
-      view(L('Szukaj w folderze', 'Find in Folder'), 'search', 'Ctrl+Shift+F'),
+      view(L('Znajdź plik', 'Find File'), 'search', 'Ctrl+Shift+F'),
     ] },
     { label: L('Akapit', 'Paragraph'), submenu: [
       ...[1, 2, 3, 4, 5, 6].map((n) => web(L(`Nagłówek ${n}`, `Heading ${n}`), `h${n}`, `Ctrl+${n}`)),
@@ -90,7 +90,7 @@ export function menuTemplate(act, settings, theme) {
       toggle(L('Tryb maszyny do pisania', 'Typewriter Mode'), 'typewriter', 'F9'), sep,
       view(L('Panel boczny', 'Sidebar'), 'sidebar', 'Ctrl+Shift+L'),
       view(L('Pliki', 'Files'), 'files', 'Ctrl+Shift+3'),
-      view(L('Spis treści', 'Outline'), 'outline', 'Ctrl+Shift+1'),
+      toggle(L('Spis treści', 'Outline'), 'outline', 'Ctrl+Shift+1'),
       toggle(L('Pokaż ukryte pliki', 'Show Hidden Files'), 'showHidden', 'Ctrl+Shift+.'),
       toggle(L('Licznik słów', 'Word Count'), 'wordCount'), sep,
       item(L('Powiększ', 'Zoom In'), () => act.set('zoom', settings.zoom * 1.1), 'Ctrl+='),

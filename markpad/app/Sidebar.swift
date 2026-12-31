@@ -1,6 +1,13 @@
 import AppKit
 
 func isMarkdown(_ url: URL) -> Bool { ["md", "markdown"].contains(url.pathExtension.lowercased()) }
+/// What opens besides Markdown, text and code: the list of web/options.js.
+let otherExtensions = (try? Data(contentsOf: SchemeHandler.webRoot.appendingPathComponent("other.json")))
+    .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+func isOther(_ url: URL) -> Bool { otherExtensions.contains(url.pathExtension.lowercased()) }
+/// What Markpad opens by itself; anything but Markdown is shown as text or code.
+func isText(_ url: URL) -> Bool { isMarkdown(url) || isOther(url) }
+
 
 private var background: NSColor { NSColor(hex: Theme.current.panel) }
 private var foreground: NSColor { NSColor(hex: Theme.current.text) }
@@ -77,32 +84,28 @@ private func roots(keeping old: [Node]) -> [Node] {
     }
 }
 
-final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource,
-    NSTableViewDelegate, NSMenuDelegate {
+final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
 
     weak var owner: EditorWindowController?
     let tree = NSOutlineView()
-    private let contents = NSTableView()
-    private var treeScroll = NSScrollView(), contentsScroll = NSScrollView()
-    private let tabs = NSSegmentedControl(labels: ["", "", ""], trackingMode: .selectOne, target: nil, action: nil)
+    private let treeScroll = NSScrollView()
+    private let tabs = NSSegmentedControl(labels: ["", ""], trackingMode: .selectOne, target: nil, action: nil)
     private let only = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let hidden = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    let search = SearchPanel(frame: NSRect(x: 0, y: 0, width: 270, height: 750 - 40))
+    let filters = NSView()  // the two of them, in line with the tree's arrows
+    let search = SearchPanel(frame: NSRect(x: 0, y: 40, width: 270, height: 750 - 40 - 46))
     private var top = roots(keeping: [])
-    private var headings: [(level: Int, text: String, line: Int)] = []
 
     override func loadView() {
         let root = Backdrop(frame: NSRect(x: 0, y: 0, width: 270, height: 750))
-        tabs.frame = NSRect(x: 10, y: 750 - 34, width: 250, height: 24)
-        tabs.segmentDistribution = .fillProportionally  // equal thirds would cut "Spis treści"
+        tabs.frame = NSRect(x: 10, y: 750 - 38, width: 250, height: 24)
+        tabs.segmentDistribution = .fillEqually
         tabs.autoresizingMask = [.width, .minYMargin]
         tabs.selectedSegment = 0
         tabs.target = self
         tabs.action = #selector(tabChanged)
-        only.frame = NSRect(x: 12, y: 8, width: 100, height: 18)
-        only.autoresizingMask = .maxYMargin
-        hidden.frame = NSRect(x: 118, y: 8, width: 90, height: 18)
-        hidden.autoresizingMask = .maxYMargin
+        filters.frame = NSRect(x: 12, y: 14, width: 246, height: 18)
+        filters.autoresizingMask = [.maxXMargin, .maxYMargin]
         hidden.state = Prefs.showHidden ? .on : .off
         hidden.target = self
         hidden.action = #selector(hiddenClicked)
@@ -110,41 +113,38 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         only.target = self
         only.action = #selector(filterChanged)
 
-        for (table, scroll) in [(tree, treeScroll), (contents, contentsScroll)] {
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-            column.resizingMask = .autoresizingMask
-            table.addTableColumn(column)
-            table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-            table.headerView = nil
-            table.style = .plain
-            table.backgroundColor = .clear
-            table.rowHeight = 22
-            table.dataSource = self
-            table.delegate = self
-            table.target = self
-            scroll.documentView = table
-            scroll.drawsBackground = false
-            scroll.hasVerticalScroller = true
-            scroll.autohidesScrollers = true
-            scroll.frame = NSRect(x: 0, y: 32, width: 270, height: 750 - 32 - 42)
-            scroll.autoresizingMask = [.width, .height]
-            root.addSubview(scroll)
-        }
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        column.resizingMask = .autoresizingMask
+        tree.addTableColumn(column)
+        tree.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        tree.headerView = nil
+        tree.style = .plain
+        tree.backgroundColor = .clear
+        tree.rowHeight = 22
+        tree.dataSource = self
+        tree.delegate = self
+        tree.target = self
+        treeScroll.documentView = tree
+        treeScroll.drawsBackground = false
+        treeScroll.hasVerticalScroller = true
+        treeScroll.autohidesScrollers = true
+        treeScroll.frame = NSRect(x: 8, y: 40, width: 262, height: 750 - 40 - 50)  // not touching the window's edge
+        treeScroll.autoresizingMask = [.width, .height]
+        root.addSubview(treeScroll)
         tree.outlineTableColumn = tree.tableColumns[0]
         tree.indentationPerLevel = 14
         tree.action = #selector(clicked)
         tree.doubleAction = #selector(doubleClicked)
         tree.menu = NSMenu()
         tree.menu?.delegate = self
-        contents.action = #selector(headingClicked)
-        contentsScroll.isHidden = true
         search.autoresizingMask = [.width, .height]
         search.isHidden = true
-        search.choose = { [weak self] url, line in self?.owner?.open(url, line: line) }
+        search.choose = { [weak self] url in self?.owner?.open(url) }
         root.addSubview(search)
         root.addSubview(tabs)
-        root.addSubview(only)
-        root.addSubview(hidden)
+        filters.addSubview(only)
+        filters.addSubview(hidden)
+        root.addSubview(filters)
         view = root
         tree.reloadData()
         tree.expandItem(top[0])
@@ -153,20 +153,21 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     var tab: Int { tabs.selectedSegment }
 
     func applyLanguage() {
-        for (n, name) in [L("Pliki", "Files"), L("Spis treści", "Outline"), L("Szukaj", "Search")].enumerated() { tabs.setLabel(name, forSegment: n) }
+        for (n, name) in [L("Pliki", "Files"), L("Szukaj", "Search")].enumerated() { tabs.setLabel(name, forSegment: n) }
         only.title = L("Tylko .md", ".md only")
         hidden.title = L("Ukryte", "Hidden")
+        only.sizeToFit()
+        hidden.sizeToFit()
+        hidden.frame.origin.x = only.frame.maxX + 16
         search.applyLanguage()
     }
 
     func applyTheme() {
         loadViewIfNeeded()
         view.needsDisplay = true
-        for table in [tree, contents] {
-            // rows keep their colours until their cells are made again
-            table.reloadData(forRowIndexes: IndexSet(integersIn: 0..<table.numberOfRows), columnIndexes: [0])
-            table.enumerateAvailableRowViews { row, _ in row.needsDisplay = true }
-        }
+        // rows keep their colours until their cells are made again
+        tree.reloadData(forRowIndexes: IndexSet(integersIn: 0..<tree.numberOfRows), columnIndexes: [0])
+        tree.enumerateAvailableRowViews { row, _ in row.needsDisplay = true }
     }
 
     func select(tab: Int) {
@@ -175,25 +176,20 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     }
 
     @objc private func tabChanged() {
-        let files = tabs.selectedSegment == 0, searching = tabs.selectedSegment == 2
-        treeScroll.isHidden = !files
-        only.isHidden = !files
-        hidden.isHidden = !files
-        contentsScroll.isHidden = tabs.selectedSegment != 1
+        let searching = tabs.selectedSegment == 1
+        treeScroll.isHidden = searching
         search.isHidden = !searching
-        owner?.updateStrip()
         if searching {
             search.setScope(searchScope)
             view.window?.makeFirstResponder(search.field)
         }
     }
 
-    /// The folder selected in the tree, else the one holding the selected or open file.
+    /// The home folder, or the disk that holds what is selected in the tree.
     private var searchScope: URL {
-        if let node = tree.item(atRow: tree.selectedRow) as? Node {
-            return node.isDir ? node.url : node.url.deletingLastPathComponent()
-        }
-        return owner?.markdown?.fileURL?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
+        guard let path = (tree.item(atRow: tree.selectedRow) as? Node)?.url.path else { return top[0].url }
+        return top.map(\.url).filter { path == $0.path || path.hasPrefix($0.path == "/" ? "/" : $0.path + "/") }
+            .max { $0.path.count < $1.path.count } ?? top[0].url
     }
 
     @objc private func filterChanged() { appDelegate?.set("markdownOnly", only.state == .on) }
@@ -206,6 +202,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         only.state = Prefs.markdownOnly ? .on : .off
         top.forEach { $0.filter() }
         refresh()
+        search.start()
         if let url = owner?.markdown?.fileURL { reveal(url) }
     }
 
@@ -281,7 +278,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as! Node).isDir }
 
-    private func cell(_ text: String, icon: NSImage?, indent: CGFloat = 0) -> NSTableCellView {
+    private func cell(_ text: String, icon: NSImage) -> NSTableCellView {
         let cell = NSTableCellView()
         let label = NSTextField(labelWithString: text)
         label.textColor = foreground
@@ -289,22 +286,16 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         label.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)
         cell.textField = label
-        var leading = cell.leadingAnchor
-        if let icon {
-            let image = NSImageView(image: icon)
-            image.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(image)
-            cell.imageView = image
-            NSLayoutConstraint.activate([
-                image.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-                image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                image.widthAnchor.constraint(equalToConstant: 16),
-                image.heightAnchor.constraint(equalToConstant: 16),
-            ])
-            leading = image.trailingAnchor
-        }
+        let image = NSImageView(image: icon)
+        image.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(image)
+        cell.imageView = image
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leading, constant: 5 + indent),
+            image.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            image.widthAnchor.constraint(equalToConstant: 16),
+            image.heightAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 5),
             label.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
@@ -314,14 +305,14 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let node = item as! Node
         let view = cell(node.name, icon: NSWorkspace.shared.icon(forFile: node.url.path))
-        if !node.isDir && !isMarkdown(node.url) { view.alphaValue = 0.45 }
+        if !node.isDir && !isText(node.url) { view.alphaValue = 0.45 }
         return view
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { RowView() }
 
     @objc private func clicked() {
-        guard let node = tree.item(atRow: tree.clickedRow) as? Node, !node.isDir, isMarkdown(node.url) else { return }
+        guard let node = tree.item(atRow: tree.clickedRow) as? Node, !node.isDir, isText(node.url) else { return }
         if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
             openInNewWindow(node.url, tabIn: owner?.window)
         } else {
@@ -333,66 +324,9 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         guard let node = tree.item(atRow: tree.clickedRow) as? Node else { return }
         if node.isDir {
             tree.isItemExpanded(node) ? tree.collapseItem(node) : tree.expandItem(node)
-        } else if !isMarkdown(node.url) {
+        } else if !isText(node.url) {
             NSWorkspace.shared.activateFileViewerSelecting([node.url])
         }
-    }
-
-    // MARK: outline tab
-
-    func setOutline(_ items: [[String: Any]]) {
-        headings = items.map { ($0["level"] as? Int ?? 1, $0["text"] as? String ?? "", $0["line"] as? Int ?? 1) }
-        arrangeOutline()
-    }
-
-    /// Headings with something under them that the user folded, by level and text: line numbers change while typing.
-    private var folded: Set<String> = []
-    private var rows: [Int] = []
-
-    /// Leaves out what is under a folded heading.
-    func arrangeOutline() {
-        rows = []
-        var above: Int?
-        for (index, heading) in headings.enumerated() {
-            if let above, heading.level > above { continue }
-            above = Prefs.flag("foldOutline") && folded.contains("\(heading.level) \(heading.text)") ? heading.level : nil
-            rows.append(index)
-        }
-        contents.reloadData()
-    }
-
-    @objc private func fold(_ sender: NSButton) {
-        guard headings.indices.contains(sender.tag) else { return }
-        folded.formSymmetricDifference(["\(headings[sender.tag].level) \(headings[sender.tag].text)"])
-        arrangeOutline()
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let index = rows[row], heading = headings[index]
-        if Prefs.flag("foldOutline") {
-            let indent = CGFloat(heading.level - 1) * 14
-            let view = cell(heading.text, icon: nil, indent: indent + 16)
-            guard index + 1 < headings.count, headings[index + 1].level > heading.level else { return view }
-            let shut = folded.contains("\(heading.level) \(heading.text)")
-            let button = NSButton(image: NSImage(systemSymbolName: shut ? "chevron.right" : "chevron.down", accessibilityDescription: nil)!, target: self, action: #selector(fold(_:)))
-            button.isBordered = false
-            button.tag = index
-            button.contentTintColor = foreground
-            button.frame = NSRect(x: indent + 2, y: 2, width: 18, height: 18)
-            button.setAccessibilityLabel(shut ? L("Rozwiń", "Expand") : L("Zwiń", "Collapse"))
-            view.addSubview(button)
-            return view
-        }
-        return cell(String(repeating: "    ", count: heading.level - 1) + heading.text, icon: nil)
-    }
-
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { RowView() }
-
-    @objc private func headingClicked() {
-        guard rows.indices.contains(contents.clickedRow) else { return }
-        owner?.js("window.markpad.gotoLine(n)", ["n": headings[rows[contents.clickedRow]].line])
     }
 
     // MARK: context menu
@@ -438,7 +372,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     @objc private func newFile(_ sender: NSMenuItem) {
         guard var name = askName(L("Nowy plik", "New file")) else { return }
-        if !isMarkdown(URL(fileURLWithPath: name)) { name += "." + Prefs.text("newExtension") }
+        if !isText(URL(fileURLWithPath: name)) { name += "." + Prefs.text("newExtension") }
         let url = folder(of: sender).appendingPathComponent(name)
         do {
             try Data().write(to: url, options: .withoutOverwriting)

@@ -8,10 +8,8 @@ button { font: inherit; }
 
 #sidebar { display: flex; flex-direction: column; flex: none; background: var(--panel); color: var(--text); min-width: 0; }
 #handle { flex: none; width: 5px; margin-right: -4px; border-left: 1px solid var(--divider); cursor: col-resize; position: relative; z-index: 1; }
-#tabs { display: flex; margin: 10px 10px 8px; padding: 2px; gap: 2px; background: color-mix(in srgb, var(--label) 7%, transparent); border-radius: 7px; }
+#tabs { display: flex; margin: 14px 10px 12px; padding: 2px; gap: 2px; background: color-mix(in srgb, var(--label) 7%, transparent); border-radius: 7px; }
 #tabs button, #language button { flex: 1; border: 0; background: none; color: var(--label); border-radius: 5px; padding: 2px 0; }
-/* by their words, so "Spis treści" keeps one line in the narrowest sidebar */
-#tabs button { flex: auto; white-space: nowrap; }
 #tabs [aria-selected='true'], #language [aria-pressed='true'] { background: var(--bg); box-shadow: 0 0 2px #0004; }
 .page { flex: 1; min-height: 0; overflow: auto; }
 .row { display: flex; align-items: center; gap: 5px; height: 22px; margin: 0 4px; padding-right: 4px; border-radius: 4px; white-space: nowrap; }
@@ -21,34 +19,33 @@ button { font: inherit; }
 .row svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.2; }
 .row .twist { width: 10px; flex: none; }
 .row.open svg.twist { transform: rotate(90deg); }
-#outline .row, #hits .row { display: block; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: pre; padding-left: 8px; }
-.fold { width: 18px; height: 18px; padding: 0; margin-right: 2px; border: 0; background: none; color: inherit; vertical-align: middle; }
-.fold svg { display: block; margin: auto; }
-.fold[aria-expanded='true'] svg { transform: rotate(90deg); }
+#hits .row { display: block; width: calc(100% - 8px); height: auto; padding: 3px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+#hits .row span { display: block; white-space: pre; }
 #search { display: flex; flex-direction: column; }
 #query { margin: 0 10px 5px; padding: 3px 7px; background: var(--bg); color: var(--label); border: 1px solid var(--divider); border-radius: 6px; font: inherit; }
 .small { font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #scope, #status { flex: none; padding: 0 12px; height: 16px; }
-#hits { flex: 1; overflow: auto; font-size: 12px; }
+#hits { flex: 1; overflow: auto; }
 #hits b { color: var(--label); }
-#filters { display: flex; gap: 14px; padding: 7px 12px; flex: none; }
+#filters { display: flex; gap: 14px; padding: 8px 12px 14px; flex: none; }
 #filters label { display: flex; align-items: center; gap: 4px; }
 #filters input { margin: 0; }
 
 #main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-#strip { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: none; height: 32px; padding: 0 12px; background: var(--bg); color: var(--text); container-type: inline-size; }
+#strip { border-bottom: 1px solid var(--divider); box-sizing: border-box; display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: none; height: 32px; padding: 0 12px; background: var(--panel); color: var(--text); container-type: inline-size; }
 #strip button { border: 0; background: none; color: inherit; border-radius: 5px; }
 .icon { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; }
 .icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
 .icon .dots { stroke-width: 2; }
 .icon .fill { fill: currentColor; stroke: none; }
-#strip button:hover { color: var(--label); }
+#strip button:hover:enabled { color: var(--label); }
+#strip button:disabled { opacity: 0.4; }
 #strip .icon[aria-pressed='true'] { background: color-mix(in srgb, var(--label) 10%, transparent); color: var(--label); }
 #counter { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 4px; font-size: 12px; white-space: nowrap; }
 .chevron { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-#language { display: flex; width: 60px; height: 20px; padding: 2px; border-radius: 6px; background: color-mix(in srgb, var(--label) 7%, transparent); }
+#language { display: flex; flex: none; width: 60px; height: 20px; padding: 2px; border-radius: 6px; background: color-mix(in srgb, var(--label) 7%, transparent); }
 #strip #language button { font-size: 10px; font-weight: 500; line-height: 16px; padding: 0; color: var(--label); }
-#strip #language [aria-pressed='true'] { background: var(--bg); }
+#strip #language [aria-pressed='true'] { background: #0a6cff; color: #fff; }
 /* the counter gives way first in a narrow window */
 @container (max-width: 560px) { #counter { display: none; } }
 #big { flex: none; text-align: center; padding: 3px 8px; }

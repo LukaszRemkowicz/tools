@@ -90,6 +90,15 @@ export function atomicWrite(file, data) {
 }
 
 /** `promise`, or `error` after `ms`: nothing may keep a document's queue for ever. */
+const reading = new Map();
+/** The items of a folder, one reading of it at a time: on a disk that stopped answering they would pile up and hold every other file. */
+export async function readFolder(folder) {
+  while (reading.has(folder)) await reading.get(folder).catch(() => {});
+  const work = fs.promises.readdir(folder, { withFileTypes: true });
+  reading.set(folder, work);
+  try { return await work; } finally { reading.delete(folder); }
+}
+
 export function within(promise, ms, error = new Error('timeout')) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(reject, ms, error); })])

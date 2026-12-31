@@ -1,6 +1,6 @@
 import AppKit
 
-let markdownType = "net.daringfireball.markdown"
+let markdownType = "net.daringfireball.markdown", plainType = "public.plain-text"
 
 struct TextFile {
     var text = ""  // LF only when the file was uniformly CRLF
@@ -36,6 +36,30 @@ final class MarkdownDocument: NSDocument {
     var file = TextFile()
 
     override class var autosavesInPlace: Bool { true }
+
+    /// Anything but Markdown is shown and saved as text or code.
+    var isPlain: Bool { source.map { !isMarkdown($0) } ?? false }
+    /// Its file; for a copy without one yet, the original's, which says what kind of text it is.
+    var source: URL? { fileURL ?? original }
+    private var original: URL?
+
+    override func duplicate() throws -> NSDocument {
+        let copy = try super.duplicate()
+        if let copy = copy as? MarkdownDocument {
+            copy.original = source
+            copy.fileType = fileType
+            copy.windowControllers.forEach { ($0 as? EditorWindowController)?.documentMoved() }
+        }
+        return copy
+    }
+
+    /// Without this the save panel would offer to change the format.
+    override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] {
+        [type ?? (isPlain ? plainType : markdownType)]
+    }
+    /// The type once it is set: `fileType` itself asks `writableTypes` until then, and would never end.
+    private var type: String?
+    override var fileType: String? { didSet { type = fileType } }
 
     override init() {
         super.init()
@@ -123,13 +147,33 @@ final class MarkdownDocument: NSDocument {
 
     /// What a new document is called; one that has a file keeps its extension.
     override func fileNameExtension(forType typeName: String, saveOperation: NSDocument.SaveOperationType) -> String? {
-        fileURL == nil ? Prefs.text("newExtension") : super.fileNameExtension(forType: typeName, saveOperation: saveOperation)
+        source?.pathExtension ?? Prefs.text("newExtension")
+    }
+
+    /// "Text" has one extension for the system: a copy of a.py would become a.py.txt.
+    override func prepareSavePanel(_ panel: NSSavePanel) -> Bool {
+        if isPlain { panel.allowedContentTypes = [] }
+        return super.prepareSavePanel(panel)
     }
 
     override func makeWindowControllers() { addWindowController(EditorWindowController()) }
 
+    /// The system sets the type it was asked for after the file's new name.
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        let type = saveOperation == .saveAsOperation ? (isMarkdown(url) ? markdownType : plainType) : typeName
+        super.save(to: url, ofType: type, for: saveOperation, completionHandler: completionHandler)
+    }
+
     override var fileURL: URL? {
-        didSet { windowControllers.forEach { ($0 as? EditorWindowController)?.documentMoved() } }
+        didSet {
+            if let fileURL {
+                // renamed to the other kind: the save panel goes by the type
+                if let old = oldValue ?? original, isMarkdown(old) != isMarkdown(fileURL) { fileType = isMarkdown(fileURL) ? markdownType : plainType }
+                original = nil
+            }
+            windowControllers.forEach { ($0 as? EditorWindowController)?.documentMoved() }
+        }
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {

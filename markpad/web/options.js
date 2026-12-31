@@ -1,6 +1,10 @@
 // Every setting of the program, once: this list makes the settings window, the defaults and the checks on all three systems.
 // Texts are [Polish, English]. `on` limits an option to the Mac ('mac') or to Windows and Linux ('desktop').
 
+/** What opens besides Markdown, by extension: plain text, and code whose language the editor knows. */
+export const OTHER = ('txt py pyw js mjs cjs jsx ts mts cts tsx json html htm css scss less xml yaml yml toml ini sql sh bash ps1 '
+  + 'c h cc cpp hpp cs java kt go rs rb php swift lua pl r').split(' ');
+
 const theme = [['github', 'GitHub'], ['gothic', 'Gothic'], ['newsprint', 'Newsprint'], ['pixyll', 'Pixyll'], ['whitey', 'Whitey'], ['night', 'Night']]
   .map(([value, name]) => [value, [name, name]]);
 const flag = (key, value, title, more) => ({ key, kind: 'flag', value, title, ...more });
@@ -15,17 +19,19 @@ export const SECTIONS = [
       flag('keepRecent', true, ['Pamiętaj ostatnio otwarte pliki', 'Remember recently opened files']),
       action('clearRecent', ['Wyczyść listę ostatnich plików', 'Clear the list of recent files']),
     ] },
+    { title: ['Zapisywanie', 'Saving'], on: 'desktop', items: [
+      flag('autosave', false, ['Zapisuj automatycznie', 'Save automatically'], { help: ['Chwilę po tym, jak przestaniesz pisać, i przy zamykaniu. Nowy dokument najpierw zapisz sam.', 'A moment after you stop typing, and on closing. Save a new document yourself first.'] }),
+    ] },
     { title: ['Nowe pliki', 'New files'], items: [
       choice('newExtension', 'md', ['Rozszerzenie', 'Extension'], [['md', ['.md', '.md']], ['markdown', ['.markdown', '.markdown']]]),
     ] },
     { title: ['Upuszczanie na okno', 'Dropping on the window'], items: [
-      choice('dropMarkdown', 'open', ['Plik Markdown', 'Markdown file'], [['open', ['Otwórz', 'Open']], ['link', ['Wstaw odnośnik', 'Insert a link']]]),
+      choice('dropMarkdown', 'open', ['Dokument', 'Document'], [['open', ['Otwórz', 'Open']], ['link', ['Wstaw odnośnik', 'Insert a link']]]),
       choice('dropFolder', 'open', ['Folder', 'Folder'], [['open', ['Pokaż w drzewku', 'Show in the tree']], ['link', ['Wstaw odnośnik', 'Insert a link']]]),
     ] },
     { title: ['Panel boczny', 'Sidebar'], items: [
       flag('markdownOnly', true, ['Pokazuj tylko pliki .md', 'Show .md files only']),
       flag('showHidden', false, ['Pokazuj ukryte pliki', 'Show hidden files']),
-      flag('foldOutline', false, ['Zwijany spis treści', 'Collapsible outline']),
     ] },
   ] },
   { id: 'editor', title: ['Edytor', 'Editor'], groups: [
@@ -42,6 +48,10 @@ export const SECTIONS = [
     { title: ['Skupienie', 'Focus'], items: [
       flag('focusMode', false, ['Tryb skupienia', 'Focus mode'], { help: ['Przygasza wszystko poza akapitem, w którym piszesz.', 'Dims everything but the paragraph you are writing.'] }),
       flag('typewriter', false, ['Tryb maszyny do pisania', 'Typewriter mode'], { help: ['Wiersz z kursorem zostaje na środku okna.', 'The line with the caret stays in the middle of the window.'] }),
+    ] },
+    { title: ['Spis treści', 'Outline'], items: [
+      flag('outline', false, ['Pokazuj obok tekstu', 'Show beside the text']),
+      flag('foldOutline', false, ['Zwijane nagłówki', 'Collapsible headings'], { needs: 'outline' }),
     ] },
   ] },
   { id: 'images', title: ['Obrazy', 'Images'], groups: [

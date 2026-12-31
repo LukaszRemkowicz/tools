@@ -16,9 +16,9 @@ const BUTTONS = [ // command, [Polish, English], a letter or a 24 x 24 drawing o
   ['hr', ['Linia pozioma', 'Horizontal line'], 'M4 12h16'],
 ];
 
-export function drawToolbar(command) {
+export function drawToolbar(command, plain) {
   const bar = document.getElementById('toolbar');
-  bar.hidden = !current.toolbar;
+  bar.hidden = !current.toolbar || plain;
   if (bar.hidden) return bar.replaceChildren();
   bar.setAttribute('aria-label', current.english ? 'Formatting' : 'Formatowanie');
   bar.replaceChildren(...BUTTONS.map((entry) => {

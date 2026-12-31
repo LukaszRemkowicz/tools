@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...children) => {
 };
 const LIVE_LIMIT = 1_000_000; // as in editor.js
 
-let ui = null, docId = 0, docPath = null, loaded = 0, tab = 0, sidebarHidden = false;
+let ui = null, docId = 0, docPath = null, plain = false, loaded = 0, tooLong = false, sidebarHidden = false;
 let total = { words: 0, chars: 0, solid: 0, lines: 0 }, selected = null, applied = {};
 const page = () => (frame.contentWindow?.markpad ?? null);
 
@@ -30,7 +30,6 @@ window.markpadHost = {
     // a late message from the previous document must never land in this one
     if (id !== docId) return;
     if (type === 'change') api.change(id, message.text);
-    else if (type === 'outline') showOutline(message.items);
     else if (type === 'stats') {
       total = { ...message.total };
       selected = message.selection ? { ...message.selection } : null;
@@ -70,7 +69,8 @@ function showCounter() {
 function showToggles() {
   $('sidebar').hidden = $('handle').hidden = sidebarHidden;
   $('sidebarButton').ariaPressed = String(!sidebarHidden);
-  $('outlineButton').ariaPressed = String(!sidebarHidden && tab === 1);
+  $('outlineButton').ariaPressed = String(ui.outline && !plain);
+  $('outlineButton').disabled = plain; // only Markdown has headings
 }
 
 function setSidebar(hide) {
@@ -80,13 +80,10 @@ function setSidebar(hide) {
 }
 
 function selectTab(n) {
-  tab = n;
   document.querySelectorAll('#tabs button').forEach((b) => { b.ariaSelected = String(+b.dataset.tab === n); });
-  $('tree').hidden = $('filters').hidden = n !== 0;
-  $('outline').hidden = n !== 1;
-  $('search').hidden = n !== 2;
-  showToggles();
-  if (n === 2) { setScope(searchScope()); $('query').focus(); }
+  $('tree').hidden = n !== 0;
+  $('search').hidden = n !== 1;
+  if (n === 1) { setScope(searchScope()); $('query').focus(); }
 }
 
 function showTab(n) {
@@ -120,7 +117,7 @@ function applyUI(next) {
   if (first) roots();
   else if (before.showHidden !== ui.showHidden) refreshTree().then(() => docPath && reveal(docPath));
   else if (before.markdownOnly !== ui.markdownOnly) drawTree();
-  if (!first && (before.foldOutline !== ui.foldOutline || before.english !== ui.english)) showOutline();
+  if (!first && (before.showHidden !== ui.showHidden || before.markdownOnly !== ui.markdownOnly)) startSearch();
   applyEditor();
   showOptions();
   showCounter();
@@ -137,11 +134,11 @@ function labels() {
   $('counter').title = L('Statystyki dokumentu', 'Document statistics');
   $('big').textContent = L('Duży dokument (ponad 1 000 000 znaków): tryb źródłowy, bez podglądu, żeby edycja nie zwalniała.',
     'Large document (over 1,000,000 characters): source mode, without the preview, to keep editing fast.');
-  [L('Pliki', 'Files'), L('Spis treści', 'Outline'), L('Szukaj', 'Search')].forEach((text, n) => { document.querySelector(`[data-tab="${n}"]`).textContent = text; });
+  [L('Pliki', 'Files'), L('Szukaj', 'Search')].forEach((text, n) => { document.querySelector(`[data-tab="${n}"]`).textContent = text; });
   $('markdownOnly').nextElementSibling.textContent = L('Tylko .md', '.md only');
   $('showHidden').nextElementSibling.textContent = L('Ukryte', 'Hidden');
-  $('query').ariaLabel = L('Szukaj', 'Search');
-  $('query').placeholder = L('Szukaj i naciśnij Enter', 'Search, then press Enter');
+  $('query').ariaLabel = L('Znajdź plik', 'Find a file');
+  $('query').placeholder = L('Nazwa pliku', 'File name');
   nameScope();
   showStatus();
   $('settingsTitle').textContent = $('settingsPage').title = L('Ustawienia', 'Settings');
@@ -168,6 +165,8 @@ async function roots() {
   top = await api.list(null);
   if (top[0]) await open(top[0]);
   drawTree();
+  // typed before the disks were known
+  if (!$('search').hidden) setScope(searchScope());
   if (docPath) await reveal(docPath);
 }
 
@@ -187,7 +186,7 @@ function drawTree(scroll = false) {
     row.tabIndex = 0;
     row.node = node;
     row.isRoot = isRoot;
-    if (!node.dir && !node.md) row.classList.add('other');
+    if (!node.dir && !node.text) row.classList.add('other');
     if (node.path === selection?.path) row.classList.add('selected');
     if (node.open) row.classList.add('open');
     row.append(node.dir ? icon('M6 4l4 4-4 4', 'twist') : el('span', { className: 'twist' }),
@@ -213,13 +212,16 @@ async function refresh(node) {
 }
 
 async function refreshTree() {
-  await Promise.all(top.map(refresh));
-  drawTree();
+  // a disk may have been plugged in or taken out; the ones already there stay as they are
+  const found = await api.list(null);
+  top = found.map((fresh) => top.find((n) => n.path === fresh.path) ?? fresh);
+  // a disk that does not answer must not hold the others
+  await Promise.all(top.map(async (node) => { await refresh(node); drawTree(); }));
 }
 
 async function reveal(file, expand = false) {
-  if (!ui) return;
-  let node = top.filter((n) => under(file, n.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  if (!ui || !file) return;
+  let node = holder(file);
   while (node && lower(node.path) !== lower(file)) {
     await open(node);
     let next = shown(node).find((n) => under(file, n.path));
@@ -245,15 +247,15 @@ $('tree').addEventListener('click', async (e) => {
     else await open(node);
   }
   drawTree();
-  if (node.md && !twice) api.open(node.path, null, e.ctrlKey);
-  else if (!node.dir && !node.md && twice) api.open(node.path, null, false);
+  if (node.text && !twice) api.open(node.path, e.ctrlKey);
+  else if (!node.dir && !node.text && twice) api.open(node.path, false);
 });
 $('tree').addEventListener('keydown', (e) => {
   const node = e.target.node;
   if (!node || (e.key !== 'Enter' && e.key !== ' ')) return;
   e.preventDefault();
   if (node.dir) e.target.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
-  else api.open(node.path, null, e.ctrlKey);
+  else api.open(node.path, e.ctrlKey);
 });
 $('tree').addEventListener('contextmenu', (e) => {
   const row = e.target.closest('.row');
@@ -265,59 +267,26 @@ $('tree').addEventListener('contextmenu', (e) => {
 });
 for (const key of ['markdownOnly', 'showHidden']) $(key).addEventListener('change', (e) => api.set(key, e.target.checked));
 
-// ---- outline ----
-
-let headings = [];
-const folded = new Set(); // by level and text: line numbers change while typing
-
-function showOutline(items = headings) {
-  headings = items;
-  const rows = [];
-  let above = 7; // the level of the folded heading we are under
-  items.forEach((h, i) => {
-    if (h.level > above) return;
-    const id = `${h.level} ${h.text}`, shut = ui.foldOutline && folded.has(id);
-    above = shut ? h.level : 7;
-    const row = el('div', { className: 'row', onclick: () => { frame.focus(); page().gotoLine(h.line); } });
-    if (!ui.foldOutline) row.textContent = '    '.repeat(h.level - 1) + h.text;
-    else {
-      const parent = items[i + 1]?.level > h.level;
-      row.style.paddingLeft = `${(h.level - 1) * 14 + (parent ? 4 : 24)}px`;
-      if (parent) {
-        row.append(el('button', {
-          className: 'fold', ariaExpanded: String(!shut), ariaLabel: shut ? L('Rozwiń', 'Expand') : L('Zwiń', 'Collapse'),
-          onclick: (e) => { e.stopPropagation(); if (!folded.delete(id)) folded.add(id); showOutline(); },
-        }, icon('M6 4l4 4-4 4')));
-      }
-      row.append(h.text);
-    }
-    rows.push(row);
-  });
-  $('outline').replaceChildren(...rows);
-}
-
 // ---- search ----
 
-let scope = '', searchId = 0, searching = false, found = 0, result = null;
+let scope = '', asked = '', searchId = 0, searching = false, found = 0, result = null, typing;
 
 /** Said again in the other language after a switch. */
 function showStatus() {
   $('status').textContent = searching ? L('Szukam…', 'Searching…') : !result ? ''
-    : result.capped ? L('Pierwsze 500 dopasowań, zawęź wyszukiwanie', 'First 500 matches, narrow your search')
-      : result.empty ? L('Brak wyników', 'No results') : L(`Dopasowania: ${found}`, `Matches: ${found}`);
+    : result.capped ? L('Pierwsze 500 plików, wpisz więcej liter', 'First 500 files, type more letters')
+      : result.empty ? L('Brak wyników', 'No results') : L(`Znalezione pliki: ${found}`, `Files found: ${found}`);
 }
 const base = (p) => p.split(ui.sep).filter(Boolean).pop() ?? p;
 const parent = (p) => p.slice(0, Math.max(p.lastIndexOf(ui.sep), p.indexOf(ui.sep) + 1));
 
-/** The folder selected in the tree, else the one holding the selected or open file. */
-function searchScope() {
-  if (selection) return selection.dir ? selection.path : parent(selection.path);
-  return docPath ? parent(docPath) : top[0]?.path ?? '';
-}
+/** The home folder, or the disk that holds what is selected in the tree. */
+const holder = (file) => top.filter((n) => under(file, n.path)).sort((a, b) => b.path.length - a.path.length)[0];
+const searchScope = () => (selection && holder(selection.path) || top[0])?.path ?? '';
 
 function nameScope() {
   if (!scope) return;
-  $('scope').textContent = L(`W folderze: ${base(scope)}`, `In folder: ${base(scope)}`);
+  $('scope').textContent = scope === top[0]?.path ? L('W folderze domowym', 'In your home folder') : L(`Na dysku: ${base(scope)}`, `On the disk: ${base(scope)}`);
   $('scope').title = scope;
 }
 
@@ -325,10 +294,12 @@ function setScope(next) {
   const same = next === scope;
   scope = next;
   nameScope();
-  if (!same) startSearch('');
+  if (!same) startSearch();
 }
 
-function startSearch(query) {
+function startSearch() {
+  clearTimeout(typing);
+  const query = asked = $('query').value;
   searching = !!query;
   found = 0;
   $('hits').replaceChildren();
@@ -338,22 +309,30 @@ function startSearch(query) {
 }
 
 function addHits(hits) {
-  const file = hits[0].path;
-  const relative = file.slice(scope.length).replace(/^[\\/]+/, '').split(ui.sep).join('/');
-  $('hits').append(el('div', { className: 'row', title: file, onclick: () => api.open(file, null, false) }, el('b', { textContent: relative })));
-  for (const hit of hits.filter((h) => h.line !== null)) {
-    const [from, length] = hit.match;
-    found++;
-    $('hits').append(el('div', { className: 'row', title: hit.text, onclick: () => api.open(file, hit.line, false) },
-      `${hit.line}  ${hit.cut ? '…' : ''}${hit.text.slice(0, from)}`, el('b', { textContent: hit.text.slice(from, from + length) }), hit.text.slice(from + length)));
-  }
+  found += hits.length;
+  const first = !$('hits').childElementCount;
+  $('hits').append(...hits.map(({ path: file, match: [from, length] }, n) => {
+    const name = file.slice(file.lastIndexOf(ui.sep) + 1), folder = parent(file).slice(scope.length).replace(/^[\\/]+/, '').split(ui.sep).join('/');
+    return el('button', { className: 'row', title: file, tabIndex: first && !n ? 0 : -1, onclick: () => api.open(file, false) },
+      el('span', {}, name.slice(0, from), el('b', { textContent: name.slice(from, from + length) }), name.slice(from + length)),
+      el('span', { className: 'small', textContent: folder || base(scope) }));
+  }));
 }
 
+$('query').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(startSearch, 250); });
 $('query').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
+  const hit = asked === $('query').value && $('hits').firstElementChild;
+  if (e.key === 'ArrowDown' && hit) hit.focus();
+  else if (e.key !== 'Enter') return;
+  else if (hit) hit.click();
+  else startSearch();
   e.preventDefault();
-  setScope(scope || searchScope());
-  startSearch($('query').value);
+});
+$('hits').addEventListener('keydown', (e) => {
+  const next = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key];
+  if (!next) return;
+  e.preventDefault();
+  (document.activeElement[next] ?? (e.key === 'ArrowUp' ? $('query') : null))?.focus();
 });
 
 // ---- dialogs ----
@@ -409,23 +388,26 @@ api.onMessage((m) => {
   else if (m.type === 'load') {
     docId = m.id;
     docPath = m.path;
-    $('big').hidden = m.text.length <= LIVE_LIMIT;
+    plain = !!m.plain;
+    if (ui) showToggles();
+    tooLong = m.text.length > LIVE_LIMIT;
+    $('big').hidden = plain || !tooLong;
     if (!m.keep) frame.focus();
-    page().load(m.text, m.dir, m.id, m.keep);
+    page().load(m.text, m.dir, m.id, m.keep, m.plain);
     loaded = m.id;
-    if (m.line) page().gotoLine(m.line);
     if (m.path && !m.keep) reveal(m.path);
   } else if (m.type === 'moved') {
     docPath = m.path;
-    page().setBase(m.dir);
+    plain = !!m.plain;
+    $('big').hidden = plain || !tooLong;
+    showToggles();
+    page().setBase(m.dir, m.plain);
     reveal(m.path);
   } else if (m.type === 'cmd') command(m.name);
-  else if (m.type === 'goto') { frame.focus(); page().gotoLine(m.line); }
   else if (m.type === 'insert') page().insert(m.text);
   else if (m.type === 'sidebar') setSidebar(!sidebarHidden);
   else if (m.type === 'files') showTab(0);
-  else if (m.type === 'outline') showTab(1);
-  else if (m.type === 'search') showTab(2);
+  else if (m.type === 'search') showTab(1);
   else if (m.type === 'settings') { pandoc = m.pandoc; openSettings(); }
   else if (m.type === 'ask') ask(m.kind, m.folder);
   else if (m.type === 'refresh') { if (ui) refreshTree(); }
@@ -445,7 +427,7 @@ $('counter').onclick = () => below($('counter'), 'stats');
 $('appearance').onclick = () => below($('appearance'), 'theme');
 $('plus').onclick = () => api.newDocument();
 $('sidebarButton').onclick = () => setSidebar(!sidebarHidden);
-$('outlineButton').onclick = () => showTab(!sidebarHidden && tab === 1 ? 0 : 1);
+$('outlineButton').onclick = () => api.set('outline', !ui.outline);
 $('strip').addEventListener('dblclick', (e) => { if (e.target === $('strip')) api.maximize(); });
 document.querySelectorAll('#language button').forEach((b) => { b.onclick = () => api.set('english', b.dataset.english === 'true'); });
 document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => selectTab(+b.dataset.tab); });

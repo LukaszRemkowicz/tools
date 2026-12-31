@@ -3,9 +3,14 @@ import AppKit
 /// The page's background behind the strip.
 class Page: NSView {
     var resized: (() -> Void)?
+    /// The bar above the page belongs to the frame: the sidebar's shade and a line below.
+    var isBar = false
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(hex: Theme.current.background).setFill()
+        NSColor(hex: isBar ? Theme.current.panel : Theme.current.background).setFill()
         bounds.fill()  // dirtyRect can reach far outside the view and would paint over its neighbours
+        guard isBar else { return }
+        NSColor(hex: Theme.current.divider).setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
     }
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)

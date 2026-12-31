@@ -143,6 +143,12 @@ const face = (option) => {
   return el;
 };
 
+const pairs = () => (current.autoPairs ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []);
+/** A file of code: its own indentation, and no Markdown. */
+/** Text and code keep the indentation they came with. */
+export const keepIndent = (unit) => [indentUnit.of(unit), EditorState.tabSize.of(4)];
+export const codeTyping = (unit) => [keepIndent(unit), pairs()];
+
 export const typing = () => [
   indentUnit.of(' '.repeat(current.indent)),
   ones,
@@ -167,5 +173,5 @@ export const typing = () => [
   Prec.highest(keymap.of([{ key: 'Backspace', run: unpair }])),
   // the Mac's own keys left out: with Option they type characters
   current.emoji ? [Prec.highest(keymap.of(completionKeymap.filter((k) => !k.mac))), autocompletion({ defaultKeymap: false, override: [emojiSource], icons: false, maxRenderedOptions: 40, addToOptions: [{ render: face, position: 20 }] })] : [],
-  current.autoPairs ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : [],
+  pairs(),
 ];

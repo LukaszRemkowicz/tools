@@ -182,6 +182,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         language.frame = NSRect(x: strip.bounds.width - 4 * 36 - 12 - 60, y: 6, width: 60, height: 20)
         language.autoresizingMask = .minXMargin
         strip.addSubview(language)
+        strip.isBar = true
         counter.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
         counter.imagePosition = .imageTrailing
@@ -198,7 +199,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         sidebar.owner = self
         sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.canCollapse = true
-        sidebarItem.minimumThickness = 225  // the three tabs in Polish
+        sidebarItem.minimumThickness = 225  // the tabs in Polish
         sidebarItem.maximumThickness = 500
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         let divided = ThemedSplitView()
@@ -259,7 +260,9 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     func updateStrip() {
         guard let sidebarItem else { return }
         sidebarButton.isOn = !sidebarItem.isCollapsed
-        outlineButton.isOn = !sidebarItem.isCollapsed && sidebar.tab == 1
+        // only Markdown has headings
+        outlineButton.isEnabled = markdown?.isPlain != true
+        outlineButton.isOn = outlineButton.isEnabled && Prefs.flag("outline")
     }
 
     /// The counter gives way first in a narrow window; the buttons never move together.
@@ -319,7 +322,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     @objc func toggleOutline(_ sender: Any?) {
-        !sidebarItem.isCollapsed && sidebar.tab == 1 ? showFiles(sender) : showOutline(sender)
+        appDelegate?.set("outline", !Prefs.flag("outline"))
     }
 
     // MARK: web side
@@ -337,6 +340,9 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         }
     }
 
+    /// The name of a file that is not Markdown, else "": the editor finds its language by it.
+    private var otherName: String { markdown?.isPlain == true ? markdown?.source?.lastPathComponent ?? "" : "" }
+
     private var folderURL: String {
         var parts = URLComponents()
         parts.scheme = "markpad"
@@ -346,13 +352,15 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         return parts.string!
     }
 
+    private func showBigNote() { bigNote.isHidden = !big || markdown?.isPlain != false }
+
     func load(keepScroll: Bool = false) {
         guard ready, let markdown else { return }
         loadID += 1
         big = markdown.file.text.utf16.count > liveLimit
-        bigNote.isHidden = !big
-        js("window.markpad.load(text, dir, id, keep)",
-           ["text": markdown.file.text, "dir": folderURL, "id": loadID, "keep": keepScroll])
+        showBigNote()
+        js("window.markpad.load(text, dir, id, keep, file)",
+           ["text": markdown.file.text, "dir": folderURL, "id": loadID, "keep": keepScroll, "file": otherName])
     }
 
     func applyModes() {
@@ -361,12 +369,13 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     func applyOptions() {
+        updateStrip()
         guard ready else { return }
         js("window.markpad.setOptions(o)", ["o": Prefs.options.merging(["english": english]) { $1 }])
     }
 
     func applyTheme() {
-        window?.backgroundColor = NSColor(hex: Theme.current.background)
+        window?.backgroundColor = NSColor(hex: Theme.current.panel)
         [strip, strip.superview, split.splitView].forEach { $0?.needsDisplay = true }
         [counter, outlineButton, sidebarButton, appearanceButton, plus].forEach { $0.restyle() }
         sidebar.applyTheme()
@@ -400,11 +409,13 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     }
 
     func documentMoved() {
-        if ready { js("window.markpad.setBase(dir)", ["dir": folderURL]) }
+        showBigNote()
+        if ready { js("window.markpad.setBase(dir, file)", ["dir": folderURL, "file": otherName]) }
         noteDocument()
     }
 
     private func noteDocument() {
+        updateStrip()
         guard let url = markdown?.fileURL else { return }
         Prefs.lastDocument = url.path
         sidebar.reveal(url)
@@ -459,8 +470,6 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
             guard let text = body["text"] as? String, let markdown else { return }
             markdown.file.text = text
             markdown.updateChangeCount(.changeDone)
-        case "outline":
-            sidebar.setOutline(body["items"] as? [[String: Any]] ?? [])
         case "stats":
             total = Counts(body["total"]) ?? Counts()
             selected = Counts(body["selection"])
@@ -500,7 +509,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         guard !link.isEmpty, link.hasPrefix("/") || markdown?.fileURL != nil else { return }
         let url = URL(fileURLWithPath: link, relativeTo: markdown?.fileURL?.deletingLastPathComponent()).standardizedFileURL
         guard FileManager.default.fileExists(atPath: url.path) else { return NSSound.beep() }
-        if isMarkdown(url) {
+        if isText(url) {
             open(url)
         } else {
             // only ever reveal: opening could launch a program
@@ -554,22 +563,14 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
         synchronizeWindowTitleWithDocumentName()
     }
 
-    private func goto(_ line: Int?) {
-        guard let line else { return }
-        window?.makeFirstResponder(web)
-        js("window.markpad.gotoLine(n)", ["n": line])
-    }
-
-    /// `line` is jumped to once the document is in the editor.
-    func open(_ url: URL, line: Int? = nil) {
+    func open(_ url: URL) {
         if let other = NSDocumentController.shared.document(for: url) {
             if other !== markdown { other.showWindows() }
-            (other.windowControllers.first as? EditorWindowController)?.goto(line)
             return
         }
         let next: MarkdownDocument
         do {
-            next = try MarkdownDocument(contentsOf: url, ofType: markdownType)
+            next = try MarkdownDocument(contentsOf: url, ofType: isMarkdown(url) ? markdownType : plainType)
         } catch {
             presentError(error)
             return
@@ -580,12 +581,9 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
             if left, let other = NSDocumentController.shared.document(for: url), other !== self.markdown {
                 self.unlock()
                 other.showWindows()
-                (other.windowControllers.first as? EditorWindowController)?.goto(line)
             } else if left {
                 self.show(next)
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
-                // queued behind the load that `show` started
-                self.goto(line)
             } else if let current = self.markdown?.fileURL {
                 self.sidebar.reveal(current)
             }
@@ -597,17 +595,18 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
     func accept(_ urls: [URL]) {
         var links: [String] = []
         let home = markdown?.fileURL?.deletingLastPathComponent(), folder = Prefs.flag("relativeImages") ? home : nil
+        let code = markdown?.isPlain == true  // no Markdown links in code
         for url in urls {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
             if isDirectory.boolValue && !NSWorkspace.shared.isFilePackage(atPath: url.path) {
-                if Prefs.text("dropFolder") == "link" { links.append(imageLink(url, from: home, picture: false)); continue }
+                if !code, Prefs.text("dropFolder") == "link" { links.append(imageLink(url, from: home, picture: false)); continue }
                 showFiles(nil)
                 sidebar.reveal(url, expand: true)
-            } else if isMarkdown(url) {
-                guard Prefs.text("dropMarkdown") == "link" else { return open(url) }
+            } else if isText(url) {
+                guard !code, Prefs.text("dropMarkdown") == "link" else { return open(url) }
                 links.append(imageLink(url, from: home, picture: false))
-            } else if SchemeHandler.images[url.pathExtension.lowercased()] != nil {
+            } else if !code, SchemeHandler.images[url.pathExtension.lowercased()] != nil {
                 links.append(imageLink(placed(url), from: folder))
             }
         }
@@ -668,8 +667,7 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
     @objc func toggleFileSidebar(_ sender: Any?) { sidebarItem.animator().isCollapsed.toggle() }
     @objc func showFiles(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 0); updateStrip() }
-    @objc func showOutline(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 1); updateStrip() }
-    @objc func showSearch(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 2) }
+    @objc func showSearch(_ sender: Any?) { sidebarItem.isCollapsed = false; sidebar.select(tab: 1) }
     @objc func zoomIn(_ sender: Any?) { setZoom(web.pageZoom * 1.1) }
     @objc func zoomOut(_ sender: Any?) { setZoom(web.pageZoom / 1.1) }
     @objc func zoomReset(_ sender: Any?) { setZoom(1) }
@@ -681,6 +679,12 @@ final class EditorWindowController: NSWindowController, WKScriptMessageHandler, 
 
 extension EditorWindowController: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        !(big && item.action == #selector(webCmd(_:)) && item.representedObject as? String == "source")
+        if item.action == #selector(toggleOutline(_:)) {
+            item.state = Prefs.flag("outline") ? .on : .off
+            return outlineButton.isEnabled
+        }
+        guard item.action == #selector(webCmd(_:)), let name = item.representedObject as? String else { return true }
+        if markdown?.isPlain == true { return ["undo", "redo", "find"].contains(name) }  // the rest writes Markdown
+        return !(big && name == "source")
     }
 }
