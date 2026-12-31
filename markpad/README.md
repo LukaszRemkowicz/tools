@@ -21,9 +21,9 @@ A Markdown editor for macOS, Windows and Linux. You see the finished document wh
 
 Download the installer for your system and open it:
 
-- **macOS** 15 or newer, Apple Silicon: [Markpad-0.1.1.pkg](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.1.1/Markpad-0.1.1.pkg), signed and notarized by Apple.
-- **Windows** 10 or 11, 64-bit: [Markpad-0.1.1-windows-x64.exe](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.1.1/Markpad-0.1.1-windows-x64.exe). It is not signed, so Windows may warn about an unknown publisher: click "More info", then "Run anyway".
-- **Ubuntu** 24.04, 64-bit: [Markpad-0.1.1-linux-x64.deb](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.1.1/Markpad-0.1.1-linux-x64.deb). Install it with `sudo apt install ./Markpad-0.1.1-linux-x64.deb` in the folder with the file.
+- **macOS** 15 or newer, Apple Silicon: [Markpad-0.2.0.pkg](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.2.0/Markpad-0.2.0.pkg), signed and notarized by Apple.
+- **Windows** 10 or 11, 64-bit: [Markpad-0.2.0-windows-x64.exe](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.2.0/Markpad-0.2.0-windows-x64.exe). It is not signed, so Windows may warn about an unknown publisher: click "More info", then "Run anyway".
+- **Ubuntu** 24.04, 64-bit: [Markpad-0.2.0-linux-x64.deb](https://github.com/LukaszRemkowicz/tools/releases/download/markpad-v0.2.0/Markpad-0.2.0-linux-x64.deb). Install it with `sudo apt install ./Markpad-0.2.0-linux-x64.deb` in the folder with the file.
 
 ### From the source code
 
