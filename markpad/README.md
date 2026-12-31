@@ -69,6 +69,14 @@ If Ubuntu stops with a message about the "SUID sandbox helper", give Electron's 
 - Tab puts a list item under the one above it, Shift+Tab takes it back out.
 - With the caret in a heading of level 3–6, its level shows in the margin, for example `h3`.
 
+## Text and code
+
+**Markdown | Other** at the top says which files the tree and the search show. **Other** means `.txt` and code: Python, JavaScript, TypeScript, JSON, HTML, CSS, YAML, shell scripts and more. A click also goes back to the file you last had open on that side.
+
+- Code gets its colours, line numbers and indentation from the file's extension. It is an editor for quick changes: it does not run, check or complete code.
+- A `.txt` file is plain text: `#` and `*` stay as they are.
+- These files are saved the same way as Markdown, so on a Mac as you type.
+
 ## Shortcuts
 
 | macOS | Windows, Linux | Action |
@@ -94,7 +102,7 @@ If Ubuntu stops with a message about the "SUID sandbox helper", give Electron's 
 ## Files and search
 
 - The tree shows `.md` files. Turn off ".md only" to see the others; a double click shows such a file in Finder (or your file manager).
-- **Search** looks through the names and text of the `.md` files in the folder selected in the tree (after Enter, ignoring case and Polish accents, up to 500 matches). It skips `.git`, `node_modules`, linked folders, packages and files over 5 MB.
+- **Search** looks through the names and text of the `.md` files (on the other side: text and code) in the folder selected in the tree (after Enter, ignoring case and Polish accents, up to 500 matches). It skips `.git`, `node_modules`, linked folders, packages and files over 5 MB.
 - Drop a `.md` file on the window to open it, a folder to unfold it in the tree, a picture to insert it.
 - The counter at the top shows words. Click it for characters, lines and reading time; select text to count only that.
 - A double click on the top bar fills the screen with the window; another one brings the old size back.

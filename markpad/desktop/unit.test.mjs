@@ -182,12 +182,15 @@ test('search folds case and Polish letters, skips what it should, stops at the l
   const text = '\uFEFFpierwszy\r\nŻółty liść i żółty kot\r\n';
   put(root, 'a.md', text);
   put(root, 'sub/żółty.markdown', 'nic');
-  for (const name of ['sub/b.txt', '.ukryte/c.md', 'node_modules/d.md', '.git/e.md']) put(root, name, text);
+  for (const name of ['sub/b.txt', 'sub/kod.py', '.ukryte/c.md', 'node_modules/d.md', '.git/e.md']) put(root, name, text);
   put(root, 'zly.md', Buffer.concat([Buffer.from('zolty'), Buffer.from([0xFF])]));
   const hits = [];
   assert.equal(await searchFolder(root, 'ZOLTY', { hidden: false, emit: (h) => hits.push(...h) }), false);
   assert.deepEqual(hits.map((h) => [path.basename(h.path), h.line]), [['a.md', 2], ['żółty.markdown', null]]);
   assert.equal(hits[0].text.slice(hits[0].match[0], hits[0].match[0] + hits[0].match[1]), 'Żółty');
+  const texts = [];
+  await searchFolder(root, 'ZOLTY', { hidden: false, other: true, emit: (h) => texts.push(...h) });
+  assert.deepEqual(texts.map((h) => path.basename(h.path)), ['b.txt', 'kod.py']);
   assert.deepEqual(find('e', 'e\u0301x'), [0, 2]);
   put(root, 'many.md', 'x\n'.repeat(600));
   const many = [];

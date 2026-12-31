@@ -63,8 +63,10 @@ function applyEditor() {
 
 function showCounter() {
   if (!ui) return;
-  $('counter').hidden = !ui.wordCount;
-  $('counter').firstElementChild.textContent = statLabel(ui.stat, total, selected);
+  const counter = $('counter'), say = (part) => { counter.firstElementChild.textContent = statLabel(ui.stat, total, part); return counter.offsetWidth; };
+  counter.hidden = !ui.wordCount;
+  // a selection makes it longer: it grows over the empty part, without moving the switch
+  counter.style.marginLeft = `${say(null) - say(selected)}px`;
 }
 
 function showToggles() {
@@ -134,6 +136,8 @@ function labels() {
   name('sidebarButton', L('Pokaż lub ukryj panel boczny (Ctrl+Shift+L)', 'Show or hide the sidebar (Ctrl+Shift+L)'));
   name('outlineButton', L('Spis treści (Ctrl+Shift+1)', 'Outline (Ctrl+Shift+1)'));
   name('language', L('Język', 'Language'));
+  name('kind', L('Pliki Markdown albo inne: tekst i kod', 'Markdown files, or others: text and code'));
+  $('kind').lastElementChild.textContent = L('Inne', 'Other');
   $('counter').title = L('Statystyki dokumentu', 'Document statistics');
   $('big').textContent = L('Duży dokument (ponad 1 000 000 znaków): tryb źródłowy, bez podglądu, żeby edycja nie zwalniała.',
     'Large document (over 1,000,000 characters): source mode, without the preview, to keep editing fast.');
@@ -151,6 +155,9 @@ function labels() {
 // ---- tree ----
 
 let top = [], selection = null;
+/** The side of the switch: Markdown, or other text and code; and the file last open on each. */
+let other = false, fileKind = false;
+const last = {};
 const lower = (p) => (ui.sep === '\\' ? p.toLowerCase() : p);
 const under = (file, folder) => lower(file) === lower(folder)
   || lower(file).startsWith(lower(folder.endsWith(ui.sep) ? folder : folder + ui.sep));
@@ -176,7 +183,35 @@ async function open(node) {
   node.open = true;
 }
 
-const shown = (node) => (node.children ?? []).filter((n) => !ui.markdownOnly || n.dir || n.md);
+const shown = (node) => (node.children ?? []).filter((n) => n.dir || (other ? n.text && !n.md : !ui.markdownOnly || n.md));
+
+function showKind(on) {
+  const changed = other !== on;
+  other = on;
+  document.querySelectorAll('#kind button').forEach((b) => { b.ariaPressed = String((b.dataset.other === 'true') === on); });
+  $('markdownOnly').parentElement.hidden = on;
+  if (!changed) return;
+  if (ui) drawTree();
+  startSearch(result || searching ? $('query').value : '');
+}
+
+/** The switch goes with the document. */
+function follow(m) {
+  fileKind = !!m.plain;
+  if (m.path) last[fileKind] = m.path;
+  showKind(fileKind);
+}
+
+$('kind').addEventListener('click', async (e) => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const on = button.dataset.other === 'true', file = last[on];
+  showKind(on);
+  if (on === fileKind) { if (docPath) reveal(docPath); return; }
+  if (file && await api.back(file)) return;
+  delete last[on];
+  if (sidebarHidden) showTab(0);
+});
 
 function drawTree(scroll = false) {
   const rows = [];
@@ -187,7 +222,7 @@ function drawTree(scroll = false) {
     row.tabIndex = 0;
     row.node = node;
     row.isRoot = isRoot;
-    if (!node.dir && !node.md) row.classList.add('other');
+    if (!node.dir && !node.text) row.classList.add('other');
     if (node.path === selection?.path) row.classList.add('selected');
     if (node.open) row.classList.add('open');
     row.append(node.dir ? icon('M6 4l4 4-4 4', 'twist') : el('span', { className: 'twist' }),
@@ -218,7 +253,7 @@ async function refreshTree() {
 }
 
 async function reveal(file, expand = false) {
-  if (!ui) return;
+  if (!ui || !file) return;
   let node = top.filter((n) => under(file, n.path)).sort((a, b) => b.path.length - a.path.length)[0];
   while (node && lower(node.path) !== lower(file)) {
     await open(node);
@@ -245,8 +280,8 @@ $('tree').addEventListener('click', async (e) => {
     else await open(node);
   }
   drawTree();
-  if (node.md && !twice) api.open(node.path, null, e.ctrlKey);
-  else if (!node.dir && !node.md && twice) api.open(node.path, null, false);
+  if (node.text && !twice) api.open(node.path, null, e.ctrlKey);
+  else if (!node.dir && !node.text && twice) api.open(node.path, null, false);
 });
 $('tree').addEventListener('keydown', (e) => {
   const node = e.target.node;
@@ -334,7 +369,7 @@ function startSearch(query) {
   $('hits').replaceChildren();
   result = null;
   showStatus();
-  if (scope) api.search(++searchId, scope, query);
+  if (scope) api.search(++searchId, scope, query, other);
 }
 
 function addHits(hits) {
@@ -365,7 +400,7 @@ function ask(kind, folder) {
   no.textContent = L('Anuluj', 'Cancel');
   yes.textContent = L('Utwórz', 'Create');
   input.value = '';
-  const done = () => { dialog.close(); api.create(kind, folder, input.value); };
+  const done = () => { dialog.close(); api.create(kind, folder, input.value, other); };
   no.onclick = () => dialog.close();
   yes.onclick = done;
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } };
@@ -409,15 +444,17 @@ api.onMessage((m) => {
   else if (m.type === 'load') {
     docId = m.id;
     docPath = m.path;
-    $('big').hidden = m.text.length <= LIVE_LIMIT;
+    if (!m.keep) follow(m);
+    $('big').hidden = m.plain || m.text.length <= LIVE_LIMIT;
     if (!m.keep) frame.focus();
-    page().load(m.text, m.dir, m.id, m.keep);
+    page().load(m.text, m.dir, m.id, m.keep, m.plain);
     loaded = m.id;
     if (m.line) page().gotoLine(m.line);
     if (m.path && !m.keep) reveal(m.path);
   } else if (m.type === 'moved') {
     docPath = m.path;
-    page().setBase(m.dir);
+    follow(m);
+    page().setBase(m.dir, m.plain);
     reveal(m.path);
   } else if (m.type === 'cmd') command(m.name);
   else if (m.type === 'goto') { frame.focus(); page().gotoLine(m.line); }

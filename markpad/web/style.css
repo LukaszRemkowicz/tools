@@ -71,6 +71,10 @@ body { display: flex; flex-direction: column; background: var(--bg); color: var(
 /* set per line in live.js, in text sizes */
 #editor .cm-line.cm-spaced { padding-top: calc(var(--size, 16px) * var(--above)); padding-bottom: calc(var(--size, 16px) * var(--below)); }
 #editor .cm-raw .cm-scroller, #editor .cm-raw .cm-content { font-family: var(--mono); font-size: calc(var(--size, 16px) * 0.875); }
+/* a file of code: the whole width, line numbers beside it */
+#editor .cm-code .cm-content { max-width: none; margin: 0; padding: 6px 30px 100px 10px; }
+#editor .cm-code .cm-content:not(.cm-lineWrapping) { flex: 1 0 auto; }
+#editor .cm-code .cm-gutters { background: var(--bg); color: var(--muted); border: 0; padding-left: 8px; }
 ::selection { background: var(--select); }
 
 /* padding, never margin: CodeMirror cannot measure margins, and clicks would land on the wrong line */

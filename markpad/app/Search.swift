@@ -19,8 +19,8 @@ private func find(_ needle: String, in text: String) -> NSRange? {
     return found.location == NSNotFound ? nil : found
 }
 
-/// Markdown files under `root`, one `emit` per file with hits. Returns true when the limit cut it short.
-func searchFolder(_ root: URL, _ query: String, hidden: Bool, cancelled: () -> Bool,
+/// Markdown files, or `other` text and code, under `root`, one `emit` per file with hits. Returns true when the limit cut it short.
+func searchFolder(_ root: URL, _ query: String, hidden: Bool, other: Bool = false, cancelled: () -> Bool,
                   emit: ([SearchHit]) -> Void) -> Bool {
     let needle = unbar(query)
     var count = 0
@@ -41,7 +41,7 @@ func searchFolder(_ root: URL, _ query: String, hidden: Bool, cancelled: () -> B
                 continue
             }
             // a symlinked folder is not .isDirectory, and never has an .md name that reads as a file
-            guard isMarkdown(item) else { continue }
+            guard other ? isOther(item) : isMarkdown(item) else { continue }
             var hits: [SearchHit] = []
             let name = item.lastPathComponent
             if let match = find(needle, in: name) { hits.append(SearchHit(url: item, line: nil, text: name, match: match)) }
@@ -84,6 +84,8 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private(set) var rows: [(url: URL, hit: SearchHit?)] = []
     private(set) var running = false
     var choose: (URL, Int?) -> Void = { _, _ in }
+    /// The side of the switch; results of the other side go.
+    var other = false { didSet { if other != oldValue, scope != nil { start() } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -164,13 +166,13 @@ final class SearchPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         cancel()
         rows = []
         table.reloadData()
-        let query = field.stringValue, hidden = Prefs.showHidden
+        let query = field.stringValue, hidden = Prefs.showHidden, other = other
         guard let scope, !query.isEmpty else { return status.stringValue = "" }
         status.stringValue = L("Szukam…", "Searching…")
         running = true
         let mine = turn
         task = Task.detached { [weak self] in
-            let capped = searchFolder(scope, query, hidden: hidden, cancelled: { Task.isCancelled }) { hits in
+            let capped = searchFolder(scope, query, hidden: hidden, other: other, cancelled: { Task.isCancelled }) { hits in
                 DispatchQueue.main.sync {
                     guard let self, self.turn == mine else { return }
                     self.append(hits)

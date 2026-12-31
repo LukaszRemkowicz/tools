@@ -1,6 +1,15 @@
 import AppKit
 
 func isMarkdown(_ url: URL) -> Bool { ["md", "markdown"].contains(url.pathExtension.lowercased()) }
+/// The other side of the switch, text and code: the list of web/options.js.
+let otherExtensions = (try? Data(contentsOf: SchemeHandler.webRoot.appendingPathComponent("other.json")))
+    .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+func isOther(_ url: URL) -> Bool { otherExtensions.contains(url.pathExtension.lowercased()) }
+/// What Markpad opens by itself; anything but Markdown is shown as text or code.
+func isText(_ url: URL) -> Bool { isMarkdown(url) || isOther(url) }
+
+/// Which files a window's tree shows; its nodes share it.
+final class Side { var other = false }
 
 private var background: NSColor { NSColor(hex: Theme.current.panel) }
 private var foreground: NSColor { NSColor(hex: Theme.current.text) }
@@ -34,13 +43,14 @@ final class Node {
     let url: URL
     let name: String
     let isDir: Bool
+    private let side: Side
     var children: [Node]? { didSet { filter() } }
     private(set) var shown: [Node] = []
 
-    init(url: URL, name: String, isDir: Bool) { (self.url, self.name, self.isDir) = (url, name, isDir) }
+    init(url: URL, name: String, isDir: Bool, side: Side = Side()) { (self.url, self.name, self.isDir, self.side) = (url, name, isDir, side) }
 
     func filter() {
-        shown = (children ?? []).filter { !Prefs.markdownOnly || $0.isDir || isMarkdown($0.url) }
+        shown = (children ?? []).filter { $0.isDir || (side.other ? isOther($0.url) : !Prefs.markdownOnly || isMarkdown($0.url)) }
         children?.forEach { if $0.children != nil { $0.filter() } }
     }
 
@@ -56,7 +66,7 @@ final class Node {
             }
             let name = item.lastPathComponent
             return Node(url: url.appendingPathComponent(name), name: name,
-                        isDir: values?.isDirectory == true && values?.isPackage != true)
+                        isDir: values?.isDirectory == true && values?.isPackage != true, side: side)
         }.sorted {
             $0.isDir != $1.isDir ? $0.isDir : $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
@@ -65,7 +75,7 @@ final class Node {
     func load() { if children == nil { children = list() } }
 }
 
-private func roots(keeping old: [Node]) -> [Node] {
+private func roots(keeping old: [Node], side: Side) -> [Node] {
     let home = FileManager.default.homeDirectoryForCurrentUser
     let volumes = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
                                                           options: .skipHiddenVolumes) ?? [])
@@ -73,7 +83,7 @@ private func roots(keeping old: [Node]) -> [Node] {
     let wanted = [(home, home.lastPathComponent), (URL(fileURLWithPath: "/"), "Macintosh HD")]
         + volumes.map { ($0, $0.lastPathComponent) }
     return wanted.map { url, name in
-        old.first { $0.url.path == url.path } ?? Node(url: url, name: name, isDir: true)
+        old.first { $0.url.path == url.path } ?? Node(url: url, name: name, isDir: true, side: side)
     }
 }
 
@@ -88,7 +98,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     private let only = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let hidden = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let search = SearchPanel(frame: NSRect(x: 0, y: 0, width: 270, height: 750 - 40))
-    private var top = roots(keeping: [])
+    private let side = Side()
+    private lazy var top = roots(keeping: [], side: side)
     private var headings: [(level: Int, text: String, line: Int)] = []
 
     override func loadView() {
@@ -169,6 +180,21 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         }
     }
 
+    /// Text and code instead of Markdown, in the tree and in the search.
+    var other: Bool {
+        get { side.other }
+        set {
+            guard newValue != side.other else { return }
+            loadViewIfNeeded()
+            side.other = newValue
+            search.other = newValue
+            only.isHidden = tab != 0 || newValue
+            hidden.frame.origin.x = newValue ? 12 : 118
+            top.forEach { $0.filter() }
+            reload()
+        }
+    }
+
     func select(tab: Int) {
         tabs.selectedSegment = tab
         tabChanged()
@@ -177,7 +203,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     @objc private func tabChanged() {
         let files = tabs.selectedSegment == 0, searching = tabs.selectedSegment == 2
         treeScroll.isHidden = !files
-        only.isHidden = !files
+        only.isHidden = !files || side.other
         hidden.isHidden = !files
         contentsScroll.isHidden = tabs.selectedSegment != 1
         search.isHidden = !searching
@@ -222,7 +248,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     /// Re-reads expanded folders, reusing nodes so expansion survives.
     func refresh() {
         guard isViewLoaded else { return }
-        top = roots(keeping: top)
+        top = roots(keeping: top, side: side)
         top.forEach(refresh)
         reload()
     }
@@ -314,14 +340,14 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let node = item as! Node
         let view = cell(node.name, icon: NSWorkspace.shared.icon(forFile: node.url.path))
-        if !node.isDir && !isMarkdown(node.url) { view.alphaValue = 0.45 }
+        if !node.isDir && !isText(node.url) { view.alphaValue = 0.45 }
         return view
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { RowView() }
 
     @objc private func clicked() {
-        guard let node = tree.item(atRow: tree.clickedRow) as? Node, !node.isDir, isMarkdown(node.url) else { return }
+        guard let node = tree.item(atRow: tree.clickedRow) as? Node, !node.isDir, isText(node.url) else { return }
         if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
             openInNewWindow(node.url, tabIn: owner?.window)
         } else {
@@ -333,7 +359,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         guard let node = tree.item(atRow: tree.clickedRow) as? Node else { return }
         if node.isDir {
             tree.isItemExpanded(node) ? tree.collapseItem(node) : tree.expandItem(node)
-        } else if !isMarkdown(node.url) {
+        } else if !isText(node.url) {
             NSWorkspace.shared.activateFileViewerSelecting([node.url])
         }
     }
@@ -438,7 +464,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
     @objc private func newFile(_ sender: NSMenuItem) {
         guard var name = askName(L("Nowy plik", "New file")) else { return }
-        if !isMarkdown(URL(fileURLWithPath: name)) { name += "." + Prefs.text("newExtension") }
+        if !isText(URL(fileURLWithPath: name)) { name += "." + (side.other ? "txt" : Prefs.text("newExtension")) }
         let url = folder(of: sender).appendingPathComponent(name)
         do {
             try Data().write(to: url, options: .withoutOverwriting)

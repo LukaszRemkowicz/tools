@@ -1,6 +1,10 @@
 // Every setting of the program, once: this list makes the settings window, the defaults and the checks on all three systems.
 // Texts are [Polish, English]. `on` limits an option to the Mac ('mac') or to Windows and Linux ('desktop').
 
+/** What opens on the "Other" side, by extension: plain text, and code whose language the editor knows. */
+export const OTHER = ('txt py pyw js mjs cjs jsx ts mts cts tsx json html htm css scss less xml yaml yml toml ini sql sh bash ps1 '
+  + 'c h cc cpp hpp cs java kt go rs rb php swift lua pl r').split(' ');
+
 const theme = [['github', 'GitHub'], ['gothic', 'Gothic'], ['newsprint', 'Newsprint'], ['pixyll', 'Pixyll'], ['whitey', 'Whitey'], ['night', 'Night']]
   .map(([value, name]) => [value, [name, name]]);
 const flag = (key, value, title, more) => ({ key, kind: 'flag', value, title, ...more });

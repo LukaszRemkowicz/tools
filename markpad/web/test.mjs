@@ -20,7 +20,7 @@ await build({
   absWorkingDir: process.cwd(), outfile: out, bundle: true, format: 'esm', platform: 'node', plugins: [patches],
   external: ['mermaid', 'katex'], logLevel: 'error',
 });
-const { visibleText, count, ensureSyntaxTree, undo, history, parseTable, serializeTable, splitRowCells, findCurrentTableRange, EditorState, EditorSelection, documentExtensions, formatSpec, headings, outline, linkAt, alerts, exportHTML, insertBracket, parseCellInline,
+const { indentOf, visibleText, count, ensureSyntaxTree, undo, history, parseTable, serializeTable, splitRowCells, findCurrentTableRange, EditorState, EditorSelection, documentExtensions, formatSpec, headings, outline, linkAt, alerts, exportHTML, insertBracket, parseCellInline,
   liveBlocks, blockModel, normalise, enterSpec, backspaceSpec, deleteSpec, indentSpec, dedentSpec, tagPairs, current, clean, DEFAULTS, SECTIONS, smartSpec, markSpec, emojiSource, typing, markdownSyntax, textRules, insertNewlineContinueMarkup, CompletionContext } = await import(out);
 
 const state = (doc, anchor = 0, head = anchor) =>
@@ -507,3 +507,10 @@ if (process.argv.includes('--corpus')) {
   console.log(`corpus tables: ${tables} with a widget, ${lost} rows would lose text`);
   if (mismatches || lost) process.exitCode = 1;
 }
+
+// a file's own indentation
+assert.equal(indentOf('def f():\n    return 1\n', 2), '    ');
+assert.equal(indentOf('x = foo(\n        1)\ndef f():\n    return\n', 2), '    ', 'a wrapped line does not decide');
+assert.equal(indentOf('a {\n  b {\n    c\n  }\n}\n', 4), '  ');
+assert.equal(indentOf('if x:\n\ty\n', 4), '\t');
+assert.equal(indentOf('a\n\nb\n', 4), '    ', 'nothing to go by');

@@ -373,7 +373,7 @@ private func themes(_ folder: URL) async {
             let chosen = mode ? Prefs.darkTheme : Prefs.lightTheme, other = mode ? Prefs.lightTheme : Prefs.darkTheme
             let checked = wc.appearanceMenu().items.filter { $0.state == .on }.map(\.title)
             check(page == "\(theme.id) \(rgb)" && NSApp.appearance?.name == (theme.isDark ? .darkAqua : .aqua)
-                  && hex(window.backgroundColor) == theme.background && chosen == theme.id && other == kept && checked == [theme.title],
+                  && hex(window.backgroundColor) == theme.panel && chosen == theme.id && other == kept && checked == [theme.title],
                   "\(theme.title) in \(mode ? "dark" : "light") mode: \(page ?? "-") \(chosen)/\(other) \(checked)")
         }
         check(wc.markdown?.file.text == themeDocument && wc.markdown?.isDocumentEdited == false, "\(theme.title) leaves the document alone")

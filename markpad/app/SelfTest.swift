@@ -73,6 +73,7 @@ private func checkSearch(_ root: URL) {
     put("a.md", text)
     put("sub/żółty.markdown", Data("nic".utf8))
     put("sub/b.txt", text)
+    put("sub/kod.py", text)
     put(".ukryte/c.md", text)
     put("node_modules/d.md", text)
     put(".git/e.md", text)
@@ -82,9 +83,9 @@ private func checkSearch(_ root: URL) {
     try? files.createSymbolicLink(at: root.appendingPathComponent("sub/petla"), withDestinationURL: root)
     try? files.createSymbolicLink(at: root.appendingPathComponent("sub/petla.md"), withDestinationURL: root)
 
-    func run(_ query: String, hidden: Bool = false, cancelled: () -> Bool = { false }) -> (hits: [SearchHit], capped: Bool) {
+    func run(_ query: String, hidden: Bool = false, other: Bool = false, cancelled: () -> Bool = { false }) -> (hits: [SearchHit], capped: Bool) {
         var hits: [SearchHit] = []
-        let capped = searchFolder(root, query, hidden: hidden, cancelled: cancelled) { hits += $0 }
+        let capped = searchFolder(root, query, hidden: hidden, other: other, cancelled: cancelled) { hits += $0 }
         return (hits, capped)
     }
     func names(_ hits: [SearchHit]) -> [String] { hits.map { "\($0.url.lastPathComponent):\($0.line ?? 0)" } }
@@ -94,6 +95,8 @@ private func checkSearch(_ root: URL) {
     check(names(run("ŁIŚĆ").hits) == ["a.md:2"], "search is case-insensitive")
     found = run("zolty", hidden: true).hits
     check(names(found) == ["a.md:2", "c.md:2", "żółty.markdown:0"], "hidden files only when asked, .git and node_modules never: \(names(found))")
+    found = run("zolty", other: true).hits
+    check(names(found) == ["b.txt:2", "kod.py:2"], "the other side is searched on its own: \(names(found))")
     check(run("zolty", cancelled: { true }).hits.isEmpty, "a cancelled search returns nothing")
     put("wiele.md", Data(String(repeating: "zolty\n", count: 600).utf8))
     let many = run("zolty")

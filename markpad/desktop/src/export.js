@@ -123,7 +123,7 @@ const run = (file, args, cwd) => new Promise((resolve, reject) => {
     : resolve()));
 });
 
-async function pandocTo(kind, text, folder, name, result, scratch, chosen) {
+async function pandocTo(kind, text, plain, folder, name, result, scratch, chosen) {
   const pandoc = findPandoc(chosen);
   if (!pandoc) {
     const install = process.platform === 'win32' ? 'winget install --id JohnMacFarlane.Pandoc' : 'sudo apt install pandoc';
@@ -131,7 +131,9 @@ async function pandocTo(kind, text, folder, name, result, scratch, chosen) {
       L(`Zainstaluj go poleceniem:\n\n${install}\n\nJeśli już go masz, wskaż go w ustawieniach.`, `Install it with:\n\n${install}\n\nIf you have it already, choose it in the settings.`));
   }
   const input = path.join(scratch, 'input.md'), empty = path.join(scratch, 'empty.md');
-  fs.writeFileSync(input, text);
+  let fence = '```';
+  while (text.includes(fence)) fence += '`';
+  fs.writeFileSync(input, plain ? `${fence}\n${text}\n${fence}` : text);
   fs.writeFileSync(empty, '');
   let format = 'gfm+tex_math_dollars-yaml_metadata_block';
   try { await run(pandoc, ['-f', format, '-t', 'plain', empty], folder); } catch { format = 'gfm'; }
@@ -155,7 +157,7 @@ export async function exportDocument({ kind, destination, source, text, renderHT
     let data;
     if (PANDOC.includes(kind)) {
       const result = path.join(scratch, 'export.' + kind);
-      await pandocTo(kind, text, folder, name, result, scratch, pandoc);
+      await pandocTo(kind, text, !!source && !isMarkdown(source), folder, name, result, scratch, pandoc);
       data = fs.readFileSync(result);
     } else {
       const fileBase = pathToFileURL(folder + path.sep).href;

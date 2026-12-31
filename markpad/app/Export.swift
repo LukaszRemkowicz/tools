@@ -199,7 +199,10 @@ extension EditorWindowController {
                                   L("Zainstaluj go poleceniem:\n\nbrew install pandoc\n\nJeśli już go masz, wskaż go w ustawieniach.", "Install it with:\n\nbrew install pandoc\n\nIf you have it already, choose it in the settings."))
             }
             let input = scratch.appendingPathComponent("input.md")
-            try Data(markdown.file.text.utf8).write(to: input)
+            var fence = "```", text = markdown.file.text
+            while text.contains(fence) { fence += "`" }
+            if markdown.isPlain { text = "\(fence)\n\(text)\n\(fence)" }
+            try Data(text.utf8).write(to: input)
             try await Task.detached {
                 var format = "gfm+tex_math_dollars-yaml_metadata_block"
                 let empty = URL(fileURLWithPath: "/dev/null")

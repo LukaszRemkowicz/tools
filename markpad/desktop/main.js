@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode, encode, atomicWrite, realTarget, within, placeImage } from './src/files.js';
-import { openSettings, startsInEnglish } from './src/settings.js';
-import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, IMAGES } from './src/paths.js';
+import { OPTIONS, openSettings, startsInEnglish } from './src/settings.js';
+import { resolveRequest, shareOf, reachable, markpadURL, imageLink, classifyLink, clampBounds, fileArgs, badName, isMarkdown, isText, IMAGES } from './src/paths.js';
 import { searchFolder, byName } from './src/search.js';
 import { KINDS, findPandoc, pages, PAGE_CSP, exportDocument, printHTML, tooSlow } from './src/export.js';
 import { menuTemplate, themeItems, statsItems, editItems } from './src/menu.js';
@@ -64,6 +64,8 @@ const docOf = (win) => [...docs].find((d) => d.win === win);
 const current = (win) => docOf(win) ?? docOf(BrowserWindow.getFocusedWindow()) ?? lastUsed;
 const send = (d, message) => { if (d && !d.win.isDestroyed()) d.win.webContents.send('shell', message); };
 const dirty = (d) => d.text !== d.saved;
+/** The name of a file that is not Markdown, else ''. A copy without a file yet is of its original's kind (`like`). */
+const plain = (d) => { const name = d.path ? path.basename(d.path) : d.like; return name && !isMarkdown(name) ? name : ''; };
 const nameOf = (d) => (d.path ? path.basename(d.path) : L('Bez nazwy', 'Untitled'));
 const folderOf = (d) => (d.path ? path.dirname(d.path) : os.homedir());
 const untouched = (d) => !d.path && !d.text && !d.saved && !d.busy;
@@ -114,7 +116,7 @@ function load(d, keep = false) {
   d.locked = false; // a new text unlocks the page
   retitle(d);
   if (d.ready) {
-    send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, line: d.line });
+    send(d, { type: 'load', id: d.id, text: d.text, dir: markpadURL(folderOf(d)), keep, path: d.path, line: d.line, plain: plain(d) });
     d.line = null;
   }
 }
@@ -127,7 +129,7 @@ function remember(file) {
 
 /** Puts a file (or nothing) in the window; whatever was there has been dealt with. */
 function place(d, file, data, content) {
-  Object.assign(d, { path: file, bom: false, crlf: false, ...content });
+  Object.assign(d, { path: file, like: null, bom: false, crlf: false, ...content });
   d.saved = content?.text ?? '';
   d.text = d.saved;
   d.disk = data;
@@ -138,7 +140,7 @@ function place(d, file, data, content) {
 
 /** The document's file is now elsewhere. */
 function moved(d) {
-  send(d, { type: 'moved', dir: markpadURL(folderOf(d)), path: d.path });
+  send(d, { type: 'moved', dir: markpadURL(folderOf(d)), path: d.path, plain: plain(d) });
   retitle(d);
 }
 
@@ -171,7 +173,7 @@ function createWindow() {
       spellcheck: false, backgroundThrottling: !hidden,
     },
   });
-  const d = { win, path: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, locked: false, line: null, busy: 0, timer: null, refused: null, chain: Promise.resolve(), stats: null, search: 0 };
+  const d = { win, path: null, like: null, bom: false, crlf: false, text: '', saved: '', disk: null, stamp: '', id: 0, ready: false, locked: false, line: null, busy: 0, timer: null, refused: null, chain: Promise.resolve(), stats: null, search: 0 };
   docs.add(d);
   lastUsed = d;
 
@@ -217,7 +219,7 @@ async function confirmClose(d) {
   await pull(d);
   // deleted by another program: this window may hold the last copy
   const gone = d.path && d.text && !await fs.promises.access(d.path).then(() => true, () => false);
-  if (settings.values.autosave && dirty(d) && untouchedOnDisk(d)) await save(d);
+  if (settings.values.autosave && dirty(d) && untouchedOnDisk(d)) await save(d, false, true);
   if (!dirty(d) && !gone) return true;
   ui.present(d.win);
   const answer = await ui.box(d.win, {
@@ -245,7 +247,7 @@ async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
   const base = d.path ? path.parse(d.path).name : L('Dokument', 'Document');
   let file = await ui.saveDialog(d.win, {
     title, defaultPath: path.join(folder, `${base}.${ext}`),
-    filters: [{ name: label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
+    filters: [{ name: label === 'Markdown' && plain(d) ? ext : label, extensions: label === 'Markdown' ? [...new Set([ext, 'md', 'markdown'])] : [ext] }],
     properties: ['showOverwriteConfirmation'],
   });
   if (!file) return null;
@@ -266,7 +268,7 @@ async function askTarget(d, ext, label, { title, folder = folderOf(d) } = {}) {
 }
 
 /** A document keeps its extension, a new one gets the chosen one. */
-const extensionOf = (d) => (d.path && path.extname(d.path).slice(1)) || settings.values.newExtension;
+const extensionOf = (d) => path.extname(d.path ?? d.like ?? '').slice(1) || settings.values.newExtension;
 
 /** The disk's version replaces what is in the window. */
 function reload(d, data) {
@@ -275,41 +277,48 @@ function reload(d, data) {
   load(d, true);
 }
 
-async function save(d, as = false) {
+/** What was answered, or went wrong, the last time this text met this same file on the disk. */
+const refusal = (d, now) => (now && d.refused?.disk === d.disk && d.refused.now?.equals(now) ? d.refused : null);
+
+/** `auto`: not asked for by the user, so the same error is not said twice and a deleted file stays deleted. */
+async function save(d, as = false, auto = false) {
   await pull(d);
-  let file = d.path;
+  let file = d.path, now = null;
   try {
     if (as || !file) {
       file = await askTarget(d, extensionOf(d), 'Markdown');
       if (!file) return false;
     }
     const data = encode(d), text = d.text;
-    const now = readIfThere(file);
+    now = readIfThere(file);
+    if (auto && !now) return false;
     if (file === d.path && now && d.disk && !now.equals(d.disk) && !now.equals(data)) {
       const answer = await ui.box(d.win, {
         type: 'warning', message: L(`Inny program zmienił plik „${nameOf(d)}”.`, `Another application changed “${nameOf(d)}”.`),
         buttons: [L('Zachowaj mimo to', 'Save Anyway'), L('Przywróć', 'Revert'), L('Anuluj', 'Cancel')], defaultId: 2, cancelId: 2,
       });
       if (answer === 1) { reload(d, fs.readFileSync(file)); return true; }
-      if (answer !== 0) return false;
+      if (answer !== 0) { d.refused = { disk: d.disk, now, failed: false }; return false; }
     }
     if (!now?.equals(data)) atomicWrite(file, data);
     const elsewhere = file !== d.path;
-    Object.assign(d, { path: file, saved: text, disk: data, stamp: stamp(file) });
+    Object.assign(d, { path: file, like: null, saved: text, disk: data, stamp: stamp(file), refused: null });
     if (elsewhere) { remember(file); moved(d); }
     retitle(d);
     if (elsewhere || !now) send(d, { type: 'refresh' }); // the tree changes only with a new file
     return true;
   } catch (error) {
-    await showError(d, L('Nie udało się zachować pliku.', 'The file could not be saved.'), error);
+    const said = auto && refusal(d, now)?.failed;
+    if (file === d.path) d.refused = { disk: d.disk, now, failed: true };
+    if (!said) await showError(d, L('Nie udało się zachować pliku.', 'The file could not be saved.'), error);
     return false;
   }
 }
 
 const untouchedOnDisk = (d) => { try { return !!d.path && !!d.disk && !!readIfThere(d.path)?.equals(d.disk); } catch { return false; } };
 
-/** Saves by itself once the typing stops. A refusal or an error is shown once, not after every word. */
-function autosaveLater(d) {
+/** Saves by itself once the typing stops. A refusal is final; after an error it keeps trying, quietly. */
+function autosaveLater(d, delay = 1000) {
   clearTimeout(d.timer);
   if (!settings.values.autosave) return;
   d.timer = setTimeout(() => {
@@ -317,14 +326,13 @@ function autosaveLater(d) {
     // a question is open, or was answered while other windows are still asked
     if (d.busy || d.locked) { autosaveLater(d); return; }
     queue(d, async () => {
-      const disk = d.disk;
-      let now = null;
-      try { now = readIfThere(d.path); } catch { /* unreadable: closing asks */ }
+      let now;
+      try { now = readIfThere(d.path); } catch { autosaveLater(d, 10_000); return; }
       // deleted outside: closing asks whether to bring it back
-      if (!now || (d.refused?.disk === disk && d.refused.now.equals(now))) return;
-      if (!await save(d)) d.refused = { disk, now };
+      if (!now || refusal(d, now)?.failed === false) return;
+      if (!await save(d, false, true) && refusal(d, now)?.failed) autosaveLater(d, 10_000);
     });
-  }, 1000);
+  }, delay);
 }
 
 /** Rename… and Move To…: the file itself goes elsewhere. */
@@ -358,7 +366,7 @@ async function documentCommand(name, d) {
     await pull(d);
     if (name === 'duplicate') {
       const copy = createWindow();
-      Object.assign(copy, { text: d.text, bom: d.bom, crlf: d.crlf });
+      Object.assign(copy, { like: d.path ? path.basename(d.path) : d.like, text: d.text, bom: d.bom, crlf: d.crlf });
       load(copy);
     } else if (name === 'revert' && d.path) {
       if (dirty(d) && await ui.box(d.win, {
@@ -420,7 +428,10 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
     return other;
   };
   const open = already();
-  if (open) return open;
+  if (open) {
+    if (from) moved(from); // its switch and tree go back to its own file
+    return open;
+  }
   let data, content;
   const read = async () => {
     try {
@@ -432,7 +443,7 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
       if (!d) { d = createWindow(); load(d); }
       ui.present(d.win);
       await showError(d, error.detail ? error.message : L('Nie udało się otworzyć pliku.', 'The file could not be opened.'), error);
-      if (from?.path) moved(from);
+      if (from) moved(from);
       return false;
     }
   };
@@ -446,14 +457,14 @@ async function openPath(file, { from = null, line = null, newWindow = false } = 
   }
   return queue(from, async () => {
     if (!await confirmClose(from)) {
-      if (from.path) moved(from); // the tree goes back to the open file
+      moved(from); // the switch and the tree go back to the open file
       return null;
     }
     // the question may have taken long: someone else may hold the file now, and it may have changed
     const other = already();
     if (other || !await read()) {
       await lock(from, false);
-      if (from.path) moved(from);
+      moved(from);
       return other ?? null;
     }
     from.line = line;
@@ -513,9 +524,9 @@ async function trash(d, target) {
   return true;
 }
 
-async function create(d, kind, folder, name) {
+async function create(d, kind, folder, name, other = false) {
   if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) return ui.beep();
-  if (kind === 'file' && !isMarkdown(name)) name += `.${settings.values.newExtension}`;
+  if (kind === 'file' && !isText(name)) name += `.${other ? 'txt' : settings.values.newExtension}`;
   if (badName(name)) {
     return showError(d, L(`Nazwa „${name}” nie może być użyta w Windows.`, `“${name}” cannot be used as a name on Windows.`));
   }
@@ -536,25 +547,25 @@ async function follow(d, href) {
   if (link.external) return ui.external(link.external);
   if (!reachable(link.path, shares()) || !fs.existsSync(link.path)) return ui.beep();
   // only ever reveal: opening could launch a program
-  return isMarkdown(link.path) ? openPath(link.path, { from: d }) : ui.reveal(link.path);
+  return isText(link.path) ? openPath(link.path, { from: d }) : ui.reveal(link.path);
 }
 
 async function drop(d, paths) {
   paths.forEach(trust); // the user's own hand
-  const links = [], home = d.path ? path.dirname(d.path) : null;
+  const links = [], home = d.path ? path.dirname(d.path) : null, code = !!plain(d); // no Markdown links in code
   const { dropFolder, dropMarkdown, imageCopy, relativeImages, dotSlash } = settings.values;
   const link = (file) => imageLink(file, home, path, { picture: false, dot: dotSlash });
   for (const file of paths) {
     let info;
     try { info = fs.statSync(file); } catch { continue; }
     if (info.isDirectory()) {
-      if (dropFolder === 'link') links.push(link(file));
+      if (dropFolder === 'link' && !code) links.push(link(file));
       else send(d, { type: 'expand', path: file });
-    } else if (isMarkdown(file)) {
-      if (dropMarkdown !== 'link') return openPath(file, { from: d });
+    } else if (isText(file)) {
+      if (dropMarkdown !== 'link' || code) return openPath(file, { from: d });
       links.push(link(file));
     }
-    else if (Object.hasOwn(IMAGES, path.extname(file).slice(1).toLowerCase())) {
+    else if (!code && Object.hasOwn(IMAGES, path.extname(file).slice(1).toLowerCase())) {
       let image = file;
       try {
         if (d.path) image = placeImage(file, d.path, imageCopy);
@@ -601,7 +612,7 @@ async function list(folder) {
       const file = path.join(folder, i.name);
       let dir = i.isDirectory();
       if (i.isSymbolicLink()) dir = await fs.promises.stat(file).then((s) => s.isDirectory(), () => false);
-      return { path: file, name: i.name, dir, md: !dir && isMarkdown(file) };
+      return { path: file, name: i.name, dir, md: !dir && isMarkdown(file), text: !dir && isText(file) };
     }));
   return found.sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : byName(a.name, b.name)));
 }
@@ -623,7 +634,7 @@ function set(key, value) {
   if (key === 'sidebarHidden' || key === 'sidebarWidth') return;
   if (key === 'zoom') applyZoom();
   if (key === 'keepRecent' && !value) settings.set('recent', []);
-  if (key === 'autosave') docs.forEach(autosaveLater);
+  if (key === 'autosave') docs.forEach((d) => autosaveLater(d));
   refreshUI();
 }
 
@@ -665,7 +676,7 @@ const actions = {
     const d = current(win);
     const files = await ui.openDialog(d?.win, {
       defaultPath: d ? folderOf(d) : os.homedir(), properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }, { name: L('Wszystkie pliki', 'All files'), extensions: ['*'] }],
+      filters: [{ name: L('Markdown, tekst i kod', 'Markdown, text and code'), extensions: ['md', 'markdown', ...OPTIONS.OTHER] }, { name: L('Wszystkie pliki', 'All files'), extensions: ['*'] }],
     });
     for (const file of files ?? []) await openPath(file, { from: d && untouched(d) ? d : null, newWindow: true });
   },
@@ -713,8 +724,14 @@ function listen() {
   on('link', (d, href) => { if (isString(href)) follow(d, href); });
   on('open', (d, file, line, newWindow) => {
     if (!isPath(file) || !(line === null || Number.isInteger(line))) return;
-    if (isMarkdown(file)) openPath(file, { from: newWindow === true ? null : d, line, newWindow: newWindow === true });
+    if (isText(file)) openPath(file, { from: newWindow === true ? null : d, line, newWindow: newWindow === true });
     else if (fs.existsSync(file)) ui.reveal(file);
+  });
+  /** The file last open on the other side of the switch: false when it is gone. */
+  handle('back', (d, file) => {
+    if (!isPath(file) || !fs.existsSync(file)) return false;
+    openPath(file, { from: d });
+    return true;
   });
   handle('drop', async (d, paths) => {
     // the user's own drop may come from any share
@@ -723,11 +740,11 @@ function listen() {
     return true;
   });
   handle('list', (_d, folder) => (folder === null ? roots() : isPath(folder) ? list(folder) : []));
-  on('search', (d, id, root, query) => {
+  on('search', (d, id, root, query, other) => {
     if (!Number.isInteger(id) || !isString(query, 1000) || !isPath(root)) return;
     d.search = id; // a newer search, or an empty query, cancels the one running
     searchFolder(root, query, {
-      hidden: settings.values.showHidden,
+      hidden: settings.values.showHidden, other: other === true,
       cancelled: () => d.search !== id || d.win.isDestroyed(),
       emit: (hits) => send(d, { type: 'hits', id, hits }),
     }).then((capped) => { if (d.search === id && query) send(d, { type: 'searched', id, capped }); });
@@ -746,8 +763,8 @@ function listen() {
     }
     ui.popup(Menu.buildFromTemplate(items), { window: d.win });
   });
-  on('create', (d, kind, folder, name) => {
-    if (['file', 'folder'].includes(kind) && isPath(folder) && isString(name, 255)) create(d, kind, folder, name.trim());
+  on('create', (d, kind, folder, name, other) => {
+    if (['file', 'folder'].includes(kind) && isPath(folder) && isString(name, 255)) create(d, kind, folder, name.trim(), other === true);
   });
   on('set', (_d, key, value) => { if (isString(key, 40) && !['window', 'recent', 'lastDocument', 'lastExportFolder'].includes(key)
     && (key !== 'pandocPath' || value === '')) set(key, value); }); // a program to run is chosen only in the system's dialog

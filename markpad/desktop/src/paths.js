@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OPTIONS } from './settings.js';
 
 export const IMAGES = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml',
@@ -13,6 +14,8 @@ const BUNDLED = {
 
 const extension = (file) => path.extname(file).slice(1).toLowerCase();
 export const isMarkdown = (file) => ['md', 'markdown'].includes(extension(file));
+/** What Markpad opens by itself; anything but Markdown is shown as text or code. */
+export const isText = (file) => isMarkdown(file) || OPTIONS.OTHER.includes(extension(file));
 
 /** \\server\share of a network path on Windows, else ''. */
 export const shareOf = (file, p = path) => {

@@ -1,8 +1,8 @@
 import { EditorState, EditorSelection, ChangeSet, Compartment, Prec } from '@codemirror/state';
-import { EditorView, ViewPlugin, Decoration, WidgetType, keymap, dropCursor } from '@codemirror/view';
+import { EditorView, ViewPlugin, Decoration, WidgetType, keymap, dropCursor, lineNumbers } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
 import { search, searchKeymap, openSearchPanel, closeSearchPanel } from '@codemirror/search';
-import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language';
+import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, LanguageDescription, indentOnInput, bracketMatching } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { classHighlighter, tags } from '@lezer/highlight';
@@ -16,7 +16,7 @@ import katex from 'katex';
 import DOMPurify from 'dompurify';
 import { liveBlocks, verticalKeys, sourceKeys } from './live.js';
 import { current, clean } from './options.js';
-import { typing } from './typing.js';
+import { typing, codeTyping } from './typing.js';
 import { drawToolbar } from './toolbar.js';
 
 // ---- formatting commands (pure: state -> transaction spec) ----
@@ -516,6 +516,19 @@ export function outline(state) {
   });
 }
 
+/** What the file itself is indented with, else `usual` spaces. */
+export const indentOf = (text, usual) => {
+  const votes = {};
+  let before = 0;
+  for (const [indent] of text.slice(0, 100_000).matchAll(/^[ \t]*(?=\S)/gm)) {
+    const step = indent[0] === '\t' ? '\t' : ' '.repeat(Math.max(0, indent.length - before));
+    if (step === '\t' || [2, 4, 8].includes(step.length)) votes[step] = (votes[step] ?? 0) + 1;
+    before = indent.length;
+  }
+  // a tie goes to the smaller one: the deep one is a wrapped line
+  return Object.keys(votes).sort((a, b) => votes[b] - votes[a] || a.length - b.length)[0] ?? ' '.repeat(usual);
+};
+
 const slug = (s) => s.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
 
 // ---- focus and typewriter modes ----
@@ -576,7 +589,7 @@ function start() {
   let modes = {};
   const base = document.head.appendChild(document.createElement('base'));
   const typed = new Compartment(), syntax = new Compartment(), sizing = new Compartment();
-  let id = 0, sourceMode = false, big = false, timer, selecting;
+  let id = 0, sourceMode = false, big = false, name = '', plain = false, language = null, grammar = [], unit = '  ', timer, selecting;
   // a theme, not a plain style: only a theme change makes CodeMirror measure line heights again
   const textSize = () => EditorView.theme({ '&': { '--size': `${current.textSize}px` } });
   const remeasure = () => view.dispatch({ effects: sizing.reconfigure(textSize()) });
@@ -598,18 +611,39 @@ function start() {
     tables({ onLinkClick: followLink }),
     EditorView.editorAttributes.of({ class: 'cm-live' }),
   ];
-  const raw = [sourceKeys, EditorView.editorAttributes.of({ class: 'cm-raw' })];
+  const rawLook = EditorView.editorAttributes.of({ class: 'cm-raw' }), raw = [sourceKeys, rawLook];
+  // a file that is not Markdown is shown and edited as it is: no syntax, no rendering, nothing changed while typing
+  const code = () => [rawLook, EditorView.editorAttributes.of({ class: 'cm-code' }), lineNumbers(), current.wrapCode ? EditorView.lineWrapping : []];
+  const modeNow = () => (language ? code() : [plain ? rawLook : sourceMode || big ? raw : live, EditorView.lineWrapping]);
+  const syntaxNow = () => (plain ? grammar : markdownSyntax());
+  const typingNow = () => (language ? codeTyping(unit) : plain ? [] : typing());
+  /** `file`: the name of a file that is not Markdown, else ''. The text shows at once, its colours once the language is loaded. */
+  const setKind = (file, text) => {
+    name = file;
+    plain = !!file;
+    const found = language = plain ? LanguageDescription.matchFilename(languages, file) ?? LanguageDescription.matchFilename(languages, file.toLowerCase()) : null;
+    grammar = found?.support ?? [];
+    unit = indentOf(text, found?.name === 'Python' ? 4 : current.codeIndent);
+    drawToolbar(window.markpad.cmd, plain);
+    if (found && !found.support) {
+      found.load().then((support) => {
+        if (language !== found) return;
+        grammar = support;
+        view.dispatch({ effects: syntax.reconfigure(syntaxNow()) });
+      }, () => { /* stays without colours */ });
+    }
+  };
 
   let total = null, counted = null;
   const stats = () => {
     const { state } = view, ranges = state.selection.ranges.filter((r) => !r.empty);
     // shortcut: a big file is counted with its marks, parsing all of it would lag
-    const read = (from, to) => (big ? state.doc.sliceString(from, to) : visibleText(state, from, to));
+    const read = (from, to) => (big || plain ? state.doc.sliceString(from, to) : visibleText(state, from, to));
     if (counted !== state.doc) { counted = state.doc; total = count(read(0, state.doc.length)); }
     post({ type: 'stats', total, selection: ranges.length ? count(ranges.map((r) => read(r.from, r.to)).join('\n')) : null, id });
   };
   const report = () => {
-    post({ type: 'outline', items: outline(view.state), id });
+    post({ type: 'outline', items: plain ? [] : outline(view.state), id });
     stats();
   };
 
@@ -622,7 +656,7 @@ function start() {
   // the finished text instead of its Markdown; the program puts it on the clipboard, a page may not wait for its HTML
   const copyFormatted = (v) => {
     const { state } = v, ranges = state.selection.ranges.filter((r) => !r.empty);
-    if (current.copyMarkdown || sourceMode || !ranges.length) return false;
+    if (current.copyMarkdown || sourceMode || plain || !ranges.length) return false;
     const text = ranges.map((r) => visibleText(state, r.from, r.to)).join('\n'), source = ranges.map((r) => state.sliceDoc(r.from, r.to)).join('\n\n');
     import('./export.js').then(({ exportHTML }) => exportHTML(source, { bare: true, part: ranges[0].from > 0, slug })).then((html) => post({ type: 'copy', text, html }), () => post({ type: 'copy', text, html: '' }));
     return true;
@@ -631,11 +665,10 @@ function start() {
   const makeState = (doc) => EditorState.create({
     doc,
     extensions: [
-      textRules, syntax.of(markdownSyntax()), typed.of(typing()), sizing.of(textSize()), history(), dropCursor(), indentOnInput(), bracketMatching(), search({ top: true }),
+      textRules, syntax.of(syntaxNow()), typed.of(typingNow()), sizing.of(textSize()), history(), dropCursor(), indentOnInput(), bracketMatching(), search({ top: true }),
       syntaxHighlighting(classHighlighter),
       syntaxHighlighting(HighlightStyle.define([{ tag: tags.strikethrough, textDecoration: 'line-through' }])),
       keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab].filter((k) => !MENU_KEYS.has(k.key) && (mac || k.key !== 'Ctrl-m'))), // Ctrl+M must not take Tab away
-      EditorView.lineWrapping,
       wording.of(phrases()),
       EditorView.updateListener.of((u) => {
         if (!current.wrapCode && (u.selectionSet || u.docChanged)) u.view.requestMeasure({ key: codeLine, read: caretOutOfSight, write: (move) => move?.() });
@@ -671,7 +704,7 @@ function start() {
           return true;
         },
       }),
-      mode.of(sourceMode || big ? raw : live),
+      mode.of(modeNow()),
       extra.of(viewModes(modes)),
     ],
   });
@@ -757,9 +790,10 @@ function start() {
 
   window.markpad = {
     view,
-    load(text, dirURL, newId = 0, keepScroll = false) {
+    load(text, dirURL, newId = 0, keepScroll = false, file = '') {
       clearTimeout(timer);
       id = newId;
+      setKind(file, text);
       base.href = dirURL;
       // a reload after an outside change keeps the place, and takes focus only if the editor had it
       // a snapshot is a document position, which survives lines that are not measured yet; pixels do not
@@ -770,7 +804,7 @@ function start() {
       big = text.length > LIVE_LIMIT;
       view.setState(makeState(text));
       // a page that begins with HTML opens as a page: the caret goes to the first text
-      let first = big || sourceMode ? null : syntaxTree(view.state).topNode.firstChild, start = 0;
+      let first = big || sourceMode || plain ? null : syntaxTree(view.state).topNode.firstChild, start = 0;
       for (; first?.name === 'HTMLBlock'; first = first.nextSibling) start = first.nextSibling?.from ?? view.state.doc.length;
       const clamp = (pos) => (keepScroll ? Math.min(pos, view.state.doc.length) : start);
       view.dispatch({ selection: { anchor: clamp(anchor), head: clamp(head) } });
@@ -783,7 +817,15 @@ function start() {
       if (!keepScroll || focused) view.focus();
       report();
     },
-    setBase(dirURL) { base.href = dirURL; },
+    /** The file has another place or name, so maybe another kind. */
+    setBase(dirURL, file = '') {
+      base.href = dirURL;
+      if (name === file) return;
+      setKind(file, view.state.doc.toString());
+      view.dispatch({ effects: [typed.reconfigure(typingNow()), syntax.reconfigure(syntaxNow()), mode.reconfigure(modeNow())] });
+      counted = null;
+      report();
+    },
     lock(on) {
       if (on && !document.body.inert) held = document.activeElement;
       document.body.inert = on;
@@ -798,16 +840,20 @@ function start() {
     },
     async exportHTML(options) {
       const { exportHTML } = await import('./export.js');
-      return exportHTML(view.state.doc.toString(), { ...options, slug });
+      const text = view.state.doc.toString();
+      let fence = '```';
+      while (text.includes(fence)) fence += '`';
+      return exportHTML(plain ? `${fence}${language?.name ?? ''}\n${text}\n${fence}` : text, { ...options, slug });
     },
     cmd(name) {
       if (name === 'undo') undo(view);
       else if (name === 'redo') redo(view);
       else if (name === 'find') openSearchPanel(view);
+      else if (plain) return; // Markdown marks have no place there
       else if (name === 'source') {
         if (big) return;
         sourceMode = !sourceMode;
-        view.dispatch({ effects: mode.reconfigure(sourceMode ? raw : live) });
+        view.dispatch({ effects: mode.reconfigure(modeNow()) });
         view.dispatch({ selection: view.state.selection });
       } else {
         // the CodeMirror selection is stale while a table cell has focus
@@ -836,11 +882,11 @@ function start() {
       }
       const { classList } = document.documentElement, relaid = changed('textSize', ...SYNTAX);
       classList.toggle('code-nowrap', !current.wrapCode);
-      drawToolbar(window.markpad.cmd);
+      drawToolbar(window.markpad.cmd, plain);
       view.dispatch({ effects: [
-        typed.reconfigure(typing()),
+        typed.reconfigure(typingNow()),
         ...(relaid ? [sizing.reconfigure(textSize())] : []),
-        ...(changed(...SYNTAX) ? [syntax.reconfigure(markdownSyntax()), mode.reconfigure(sourceMode || big ? raw : live)] : []),
+        ...(changed(...SYNTAX) ? [syntax.reconfigure(syntaxNow()), mode.reconfigure(modeNow())] : []),
       ] });
       view.dispatch({ selection: view.state.selection });
     },

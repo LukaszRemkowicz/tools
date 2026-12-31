@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 enum Prefs {
     static var lightTheme: String {
@@ -99,6 +100,16 @@ var systemIsDark: () -> Bool = { UserDefaults.standard.string(forKey: "AppleInte
 /// The self test's files stay out of "recent documents", and so does everything when the user wants no such list.
 final class DocumentController: NSDocumentController {
     static var testNoted: [URL] = []
+
+    /// By name: for the system .ts is a video, and .toml nothing at all.
+    override func typeForContents(of url: URL) throws -> String {
+        isMarkdown(url) ? markdownType : isOther(url) ? plainType : try super.typeForContents(of: url)
+    }
+    override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?, completionHandler: @escaping (Int) -> Void) {
+        let others = otherExtensions.compactMap { UTType(filenameExtension: $0)?.identifier }
+        super.beginOpenPanel(openPanel, forTypes: inTypes.map { $0 + others }, completionHandler: completionHandler)
+    }
+
     override func noteNewRecentDocumentURL(_ url: URL) {
         guard Prefs.flag("keepRecent") else { return }
         if uiTestFile == nil { super.noteNewRecentDocumentURL(url) } else { Self.testNoted.append(url) }

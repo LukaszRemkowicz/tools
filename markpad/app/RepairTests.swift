@@ -292,6 +292,81 @@ private func repairs(_ folder: URL) async {
     check(await until { disk(path("po-koszu.md")) == "po koszu" }, "and can be saved: \(failure?.localizedDescription ?? "")")
     trashed.markdown?.close()
 
+    // plain text: shown and saved as it is, until the file becomes Markdown
+    let note = "# nie nagłówek\r\n**gwiazdki** i `kod`\r\n"
+    let plain = await openDocument(path("notatka.txt"), note)
+    let shape = "return [!!document.querySelector('.cm-live, .cm-h1'), document.querySelector('.cm-content').innerText.includes('**gwiazdki** i `kod`')].join()"
+    var shown = await js(plain, shape) as? String
+    check(shown == "false,true", ".txt shows its characters: \(shown ?? "-")")
+    plain.js("window.markpad.cmd('bold')")
+    _ = await js(plain, typeAtEnd("koniec"))
+    await wait(0.5)
+    plain.markdown?.save(nil)
+    check(await until { disk(path("notatka.txt")) == note + "koniec" }, ".txt is saved as it was, formatting commands do nothing: \(disk(path("notatka.txt")).debugDescription)")
+    try? await plain.export(.bare, to: path("notatka.html"))
+    let page = disk(path("notatka.html"))
+    check(page.contains("# nie nagłówek") && page.contains("**gwiazdki**") && !page.contains("<h1"), ".txt is exported as it is")
+    plain.open(path("klawisze.md"))
+    _ = await until { plain.markdown?.fileURL?.lastPathComponent == "klawisze.md" }
+    await wait(1)
+    shown = await js(plain, "return String(!!document.querySelector('.cm-live'))") as? String
+    check(shown == "true" && plain.kinds.selectedSegment == 0, "a Markdown file in the same window is live again")
+    plain.choose(other: true)
+    check(await until { plain.markdown?.fileURL?.lastPathComponent == "notatka.txt" }, "the switch goes back to the .txt")
+    await wait(1)
+    let renamed = path("notatka.md")
+    try? await plain.markdown?.move(to: renamed)
+    await wait(1)
+    shown = await js(plain, "return String(!!document.querySelector('.cm-h1'))") as? String
+    check(shown == "true" && plain.markdown?.fileURL?.lastPathComponent == "notatka.md", "renamed to .md it becomes Markdown: \(shown ?? "-")")
+    check(plain.kinds.selectedSegment == 0 && !plain.sidebar.other, "and the switch follows")
+    check(plain.markdown?.fileType == markdownType && plain.markdown?.fileNameExtension(forType: markdownType, saveOperation: .saveAsOperation) == "md",
+          "and so does the type the save panel goes by: \(plain.markdown?.fileType ?? "-")")
+    let spot = plain.kinds.frame, usual = plain.counter.frame
+    check(!plain.counter.isHidden && abs(spot.minX - (usual.minX - spot.maxX)) <= 2, "the switch is in the middle of the empty part: \(spot) before \(usual)")
+    _ = await js(plain, "const v = window.markpad.view; v.dispatch({selection: {anchor: 0, head: v.state.doc.length}})")
+    check(await until { plain.counter.frame.width > usual.width + 5 } && plain.kinds.frame == spot, "a selection does not move it")
+    _ = await js(plain, "window.markpad.view.dispatch({selection: {anchor: 0}})")
+
+    try? Data([0x89, 0x50, 0x4e, 0x47]).write(to: path("obraz.png"))
+    // code: its language by the name, its own indentation, the file's rights kept
+    let script = path("skrypt.py")
+    try? Data("def f():\n    return 1\n".utf8).write(to: script)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    plain.open(script)
+    _ = await until { plain.markdown?.fileURL?.lastPathComponent == "skrypt.py" }
+    await wait(1.5)
+    shown = await js(plain, "return [!!document.querySelector('.tok-keyword'), !!document.querySelector('.cm-lineNumbers'), !!document.querySelector('.cm-live')].join()") as? String
+    check(shown == "true,true,false" && plain.kinds.selectedSegment == 1, "code has colours and line numbers: \(shown ?? "-")")
+    _ = await js(plain, """
+        const v = window.markpad.view;
+        v.dispatch({changes: {from: v.state.doc.length, insert: 'def g():'}, selection: {anchor: v.state.doc.length + 8}});
+        v.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true, cancelable: true}));
+        v.dispatch(v.state.replaceSelection('pass'));
+        """)
+    await wait(0.5)
+    plain.markdown?.save(nil)
+    check(await until { disk(script) == "def f():\n    return 1\ndef g():\n    pass" }, "Enter indents as the language does: \(disk(script).debugDescription)")
+    check((try? FileManager.default.attributesOfItem(atPath: script.path))?[.posixPermissions] as? Int == 0o755, "a script stays executable")
+    check(plain.markdown?.fileNameExtension(forType: plainType, saveOperation: .saveAsOperation) == "py", "a copy keeps the extension")
+    let copy = try? plain.markdown?.duplicate() as? MarkdownDocument
+    if let copy, let twin = copy.windowControllers.first as? EditorWindowController {
+        await wait(2)
+        shown = await js(twin, "return [!!document.querySelector('.tok-keyword'), !!document.querySelector('.cm-live')].join()") as? String
+        check(shown == "true,false" && twin.kinds.selectedSegment == 1 && copy.fileURL == nil
+              && copy.fileNameExtension(forType: plainType, saveOperation: .saveAsOperation) == "py", "a duplicate of code is code: \(shown ?? "-")")
+        copy.updateChangeCount(.changeCleared)
+        copy.close()
+    } else { check(false, "duplicate") }
+    let codeBefore = plain.markdown?.file.text
+    plain.accept([path("obraz.png")])
+    await wait(0.5)
+    check(plain.markdown?.file.text == codeBefore, "a picture dropped on code writes nothing into it")
+    let typed = await openDocument(path("typy.ts"), "const a: number = 1\n")
+    check(typed.markdown?.isPlain == true, ".ts opens as code, not as a video")
+    typed.markdown?.close()
+    plain.markdown?.close()
+
     // 7: large files
     let paragraph = String(repeating: "zdanie z **pogrubieniem** i `kodem`. ", count: 8) + "\n\n"
     let table = "| a | b |\n|---|---|\n| 1 | 2 |\n\n"

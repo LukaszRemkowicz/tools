@@ -25,6 +25,12 @@
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
     <key>NSDocumentClass</key><string>MarkdownDocument</string>
+  </dict><dict>
+    <key>CFBundleTypeName</key><string>Text</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>public.plain-text</string></array>
+    <key>NSDocumentClass</key><string>MarkdownDocument</string>
   </dict></array>
   <key>UTImportedTypeDeclarations</key>
   <array><dict>

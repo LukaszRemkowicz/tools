@@ -55,6 +55,8 @@ private func options(_ folder: URL) async {
     var missing: [String] = []
     for key in known.keys where !["pandocPath", "autosave"].contains(key) { if await useSetting(key) == "missing" { missing.append(key) } }
     check(missing.isEmpty, "every option has a control: \(missing)")
+    let hiddenHere = await useSetting("autosave") == "missing"
+    check(hiddenHere, "the Mac always saves by itself, so it does not ask about it")
     check(!Prefs.store("nieznana", true) && !Prefs.store("textSize", true) && !Prefs.store("autoPairs", 1), "unknown options and wrong kinds are refused")
 
     // syntax

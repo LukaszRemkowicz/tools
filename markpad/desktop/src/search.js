@@ -1,7 +1,7 @@
 // Search.swift: names and lines of the Markdown files in a folder, without regard to case and diacritics.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { isMarkdown } from './paths.js';
+import { isMarkdown, isText } from './paths.js';
 
 export const SEARCH_LIMIT = 500;
 const MAX_SIZE = 5_000_000;
@@ -34,7 +34,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 export const byName = (a, b) => collator.compare(a, b);
 
 /** One `emit` per file with hits. True when the limit cut the search short. */
-export async function searchFolder(root, query, { hidden, cancelled = () => false, emit }) {
+export async function searchFolder(root, query, { hidden, other = false, cancelled = () => false, emit }) {
   const needle = fold(query);
   if (!needle) return false;
   let count = 0;
@@ -54,7 +54,7 @@ export async function searchFolder(root, query, { hidden, cancelled = () => fals
         if (!['.git', 'node_modules'].includes(item.name)) inside.push(file);
         continue;
       }
-      if (!isMarkdown(file)) continue;
+      if (!isText(file) || isMarkdown(file) === other) continue;
       const hits = [];
       const named = locate(needle, item.name);
       if (named) hits.push({ path: file, line: null, text: item.name, match: named });
