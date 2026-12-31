@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-12-31)
 
 - Windows and Linux: Settings > Files > "Save automatically" saves a moment after you stop typing and on closing. It is off until you turn it on.
 - `.txt` files and code (Python, JavaScript and more) open for editing, with colours, line numbers and indentation for the language. Turn off **.md only** to see them in the tree and to find them.
